@@ -440,6 +440,12 @@ func (r resolver) internalQual(importPath string) (string, bool) {
 //	               then the short name
 //	"?Type"        short name: internal only if exactly one type has it
 func (r resolver) typeRef(ref string) (q string, external bool) {
+	if v, ok := strings.CutPrefix(ref, "#"); ok { // a Java class type variable: its bound
+		_, ref, _ = strings.Cut(v, "=")
+	}
+	if i := strings.IndexByte(ref, '<'); i >= 0 { // type arguments
+		ref = ref[:i]
+	}
 	switch {
 	case ref == "":
 		return "", false
@@ -631,9 +637,16 @@ func (r resolver) call(c store.RawCall) (int64, string, string) {
 // (java.go javaExpr): the qualified type, whether it is declared outside
 // the repository, and whether it could be found at all.
 func (r resolver) javaType(node any, depth int) (q string, external, known bool) {
+	q, external, known, _ = r.javaGeneric(node, depth)
+	return q, external, known
+}
+
+// javaGeneric is javaType, with the type arguments of the value's type
+// (type references) when the declaration gives them.
+func (r resolver) javaGeneric(node any, depth int) (q string, external, known bool, args []string) {
 	n, ok := node.([]any)
 	if !ok || len(n) < 2 || depth > 12 {
-		return "", false, false
+		return "", false, false, nil
 	}
 	str := func(i int) string {
 		if i < len(n) {
@@ -642,35 +655,55 @@ func (r resolver) javaType(node any, depth int) (q string, external, known bool)
 		}
 		return ""
 	}
-	fromRef := func(ref string) (string, bool, bool) {
-		q, ext := r.typeRef(ref)
-		return q, ext, q != ""
+	fromRef := func(ref string) (string, bool, bool, []string) {
+		base, args := splitGeneric(ref)
+		q, ext := r.typeRef(base)
+		return q, ext, q != "", args
 	}
 	switch str(0) {
 	case "t":
 		return fromRef(str(1))
 	case "f":
-		owner, ext, ok := r.javaType(n[1], depth+1)
+		owner, ext, ok, _ := r.javaGeneric(n[1], depth+1)
 		if ext {
-			return "", true, true // a field of an outside type: an outside value
+			return "", true, true, nil // a field of an outside type: an outside value
 		}
 		if !ok {
-			return "", false, false
+			return "", false, false, nil
 		}
 		if ref := r.javaField(owner, str(2), map[string]bool{}); ref != "" {
 			return fromRef(ref)
 		}
 	case "c":
-		owner, ext, ok := r.javaType(n[1], depth+1)
+		owner, ext, ok, oargs := r.javaGeneric(n[1], depth+1)
 		if ext {
-			return "", true, true // a method of an outside type: an outside value
+			// A method of an outside type: an outside value, unless the
+			// method takes an element out of a container.
+			if ref, ok := javaContainerCall(owner, oargs, str(2)); ok {
+				return fromRef(ref)
+			}
+			return "", true, true, nil
 		}
 		if !ok {
-			return "", false, false
+			return "", false, false, nil
 		}
-		if id, _ := r.method(owner, str(2), -1); id != 0 {
-			return fromRef(r.in.Results[id])
+		if id, mq := r.method(owner, str(2), -1); id != 0 {
+			res := r.in.Results[id]
+			if strings.TrimSuffix(mq, "."+str(2)) == owner {
+				res = substituteVars(res, oargs) // declared on the receiver's class: its type arguments
+			}
+			return fromRef(res)
 		}
+	case "e": // a lambda parameter, or a for-each variable: an element of the receiver
+		owner, ext, ok, oargs := r.javaGeneric(n[1], depth+1)
+		if !ext || !ok {
+			return "", false, false, nil
+		}
+		index, _ := n[len(n)-1].(float64)
+		if ref := javaLambdaElement(owner, oargs, str(2), int(index)); ref != "" {
+			return fromRef(ref)
+		}
+		return "", true, true, nil // a parameter of a function an outside type calls
 	case "F": // a module-level function (Python): its declared result
 		if id, _, _ := r.exact(str(1)); id != 0 {
 			return fromRef(r.in.Results[id])
@@ -683,7 +716,7 @@ func (r resolver) javaType(node any, depth int) (q string, external, known bool)
 			return fromRef(ref)
 		}
 	}
-	return "", false, false
+	return "", false, false, nil
 }
 
 // javaField returns the type reference of field name of type t, declared

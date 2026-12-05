@@ -49,6 +49,16 @@ type javaFile struct {
 	// stubs maps the fields of the class being parsed that hold a Temporal
 	// activity stub or worker to what they hold (see temporalStub).
 	stubs map[string]string
+	// classVars maps the class's type variables to #INDEX=BOUND, for type
+	// references with type arguments (see genericRef).
+	classVars map[string]string
+	// genFields holds the type references with type arguments of the class
+	// being parsed's fields; genLocals those of the method's locals, and
+	// exprLocals the locals typed by an expression instead: var x = ...,
+	// and lambda parameters (see lambdaElements).
+	genFields  map[string]string
+	genLocals  map[string]string
+	exprLocals map[string]any
 }
 
 // withTypeParams adds the type parameters declared by n (a class or a
@@ -293,7 +303,9 @@ func (jf *javaFile) typeDecl(n *sitter.Node, prefix string, inInterface bool) {
 	savedClass := jf.class
 	jf.class = qual
 	defer func() { jf.class = savedClass }()
-	jf.withTypeParams(n, func() { jf.typeBody(n, name, qual, inInterface) })
+	jf.withTypeParams(n, func() {
+		jf.setClassVars(n, false, func() { jf.typeBody(n, name, qual, inInterface) })
+	})
 }
 
 // typeBody parses a type declaration with its scope set up.
@@ -336,6 +348,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 		jf.res.Contracts = append(jf.res.Contracts, jf.entityTable(n, name, qual)...)
 	}
 	fields := map[string]string{}
+	genFields := map[string]string{}
 	// Record components are fields with generated accessor methods.
 	if n.Type() == "record_declaration" {
 		for _, p := range namedChildren(field(n, "parameters")) {
@@ -345,10 +358,11 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 			}
 			if ref := jf.typeRef(pt); ref != "" {
 				fields[pn] = ref
+				genFields[pn] = jf.genericRef(pt)
 				jf.res.Fields = append(jf.res.Fields, store.Field{Owner: qual, Name: pn, TypeRef: ref})
 			}
 			jf.add(p, pn, qual+"."+pn, "method", text(pt, jf.src)+" "+pn+"()", "Accessor for the record component "+pn+".", true)
-			jf.res.Symbols[len(jf.res.Symbols)-1].Result = jf.typeRef(pt)
+			jf.res.Symbols[len(jf.res.Symbols)-1].Result = jf.genericRef(pt)
 			jf.res.Symbols[len(jf.res.Symbols)-1].Arity = "0"
 		}
 	}
@@ -373,6 +387,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 				if d.Type() == "variable_declarator" {
 					fn := text(field(d, "name"), jf.src)
 					fields[fn] = ref
+					genFields[fn] = jf.genericRef(field(m, "type"))
 					if st := jf.temporalStub(field(d, "value")); st != "" {
 						jf.stubs[fn] = st
 					} else if st := jf.grpcStub(field(m, "type"), field(d, "value")); st != "" {
@@ -411,13 +426,16 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 				jf.res.Contracts = append(jf.res.Contracts, jf.temporalMethod(m, temporalKind, temporalPrefix, name, mname, mq)...)
 			}
 			jf.withTypeParams(m, func() {
-				if t := field(m, "type"); t != nil {
-					sym.Result = jf.typeRef(t) // the declared return type
-				}
+				jf.setClassVars(m, true, func() {
+					if t := field(m, "type"); t != nil {
+						sym.Result = jf.genericRef(t) // the declared return type
+					}
+				})
 			})
 			if mbody != nil {
 				jf.withTypeParams(m, func() {
-					jf.calls(m, mbody, mq, qual, fields)
+					jf.genFields = genFields
+					jf.setClassVars(m, true, func() { jf.calls(m, mbody, mq, qual, fields) })
 					if kind == "constructor" && field(n, "superclass") != nil && !explicitConstructorCall(mbody) {
 						// A constructor without this(...) or super(...) calls
 						// the superclass constructor implicitly.
@@ -458,6 +476,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 // calls records method invocations and constructor calls in a body.
 func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields map[string]string) {
 	locals := map[string]string{}
+	jf.genLocals, jf.exprLocals = map[string]string{}, map[string]any{}
 	stubs := map[string]string{} // Temporal stubs and workers: the class's fields, then locals
 	for k, v := range jf.stubs {
 		stubs[k] = v
@@ -479,6 +498,7 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 			}
 			if name != nil {
 				locals[text(name, jf.src)] = "@java.lang.Object"
+				jf.declared(text(name, jf.src), nil, nil)
 			}
 			return
 		case "catch_formal_parameter":
@@ -496,8 +516,17 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 		if typ == nil || name == nil {
 			return
 		}
+		var value any // for (var x : xs): an element of xs
+		if n.Type() == "enhanced_for_statement" && jf.typeRef(typ) == "" {
+			if v := jf.javaExpr(field(n, "value"), owner, locals, fields, 0); v != nil {
+				value = []any{"e", v, "for", 0}
+			}
+		}
+		jf.declared(text(name, jf.src), typ, value)
 		if ref := jf.typeRef(typ); ref != "" {
 			locals[text(name, jf.src)] = ref
+		} else {
+			delete(locals, text(name, jf.src))
 		}
 		if st := jf.grpcStub(typ, nil); st != "" {
 			stubs[text(name, jf.src)] = st
@@ -520,8 +549,16 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 				if v := field(d, "value"); r == "" && v != nil && v.Type() == "object_creation_expression" {
 					r = jf.typeRef(field(v, "type")) // var x = new T()
 				}
+				x := text(field(d, "name"), jf.src)
+				var value any // var x = expr: the type of expr
+				if r == "" {
+					value = jf.javaExpr(field(d, "value"), owner, locals, fields, 0)
+				}
+				jf.declared(x, field(n, "type"), value)
 				if r != "" {
-					locals[text(field(d, "name"), jf.src)] = r
+					locals[x] = r
+				} else {
+					delete(locals, x)
 				}
 				if st := jf.temporalStub(field(d, "value")); st != "" {
 					stubs[text(field(d, "name"), jf.src)] = st
@@ -534,6 +571,7 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 			// { ... }) belong to the enclosing method, which hands them on;
 			// a local class's body is its own.
 			if n.Type() == "lambda_expression" {
+				jf.lambdaElements(n, owner, locals, fields)
 				jf.lambdaParam(n, locals, fields)
 				return true
 			}
@@ -640,6 +678,8 @@ func (jf *javaFile) receiverCall(rc *store.RawCall, obj *sitter.Node, interfaceS
 		switch {
 		case locals[x] != "":
 			rc.Form, rc.A, rc.B = store.CallTyped, locals[x], name
+		case jf.exprLocals[x] != nil:
+			jf.exprCall(rc, obj, owner, locals, fields, name)
 		case fields[x] != "":
 			rc.Form, rc.A, rc.B, rc.C = store.CallField, owner, x, name
 		case isCapitalized(x): // static call: Type.method()
@@ -714,8 +754,14 @@ func (jf *javaFile) javaExpr(n *sitter.Node, owner string, locals, fields map[st
 	case "identifier":
 		x := text(n, jf.src)
 		switch {
+		case jf.genLocals[x] != "":
+			return []any{"t", jf.genLocals[x]}
 		case locals[x] != "":
 			return []any{"t", locals[x]}
+		case jf.exprLocals[x] != nil:
+			return jf.exprLocals[x]
+		case jf.genFields[x] != "" && fields[x] != "":
+			return []any{"t", jf.genFields[x]}
 		case fields[x] != "":
 			return []any{"t", fields[x]}
 		case isCapitalized(x):
@@ -729,6 +775,9 @@ func (jf *javaFile) javaExpr(n *sitter.Node, owner string, locals, fields map[st
 	case "field_access":
 		obj, f := field(n, "object"), text(field(n, "field"), jf.src)
 		if obj != nil && obj.Type() == "this" {
+			if g := jf.genFields[f]; g != "" {
+				return []any{"t", g}
+			}
 			return []any{"f", this, f}
 		}
 		if x := jf.javaExpr(obj, owner, locals, fields, depth+1); x != nil {

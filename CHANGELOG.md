@@ -16,6 +16,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Java method references and anonymous classes**: `Type::method`, `this::method` and `Type::new` are calls, and calls inside an anonymous class belong to the method creating it, like a lambda's. On Guava this raises recall from 93.26% to 96.84% at the same precision (99.45%), measured with a `javac` reference that counts them the same way.
 
 - **Accuracy on Spring with Lombok**: the `javac` reference in `scripts/accuracy` runs annotation processors when given their options, leaving out calls made inside Lombok's generated members. On spring-boot-realworld-example-app, precision is 97.50% and recall 95.13%; the README lists what differs.
+- **Java generics**: values taken out of an `Optional<User>`, a `List<Node>`, a `Map<K, V>`, a `Stream` or a `Mono`, and the parameters of lambdas passed to `forEach`, `map`, `filter` or `ifPresent` on them, have the type argument's type, as do the results of the repository's own generic classes (`CursorPager<ArticleData>.getData()`). On spring-boot-realworld-example-app recall goes from 95.13% to 100% and precision from 97.50% to 97.62%; on Guava recall goes from 96.84% to 97.07% at the same precision. Indexes are rebuilt once, as the stored results carry type arguments now.
 
 ### Fixed
 
