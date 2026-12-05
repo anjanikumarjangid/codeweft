@@ -328,9 +328,11 @@ The call graph is checked against a compiler or a static analyser for each langu
 | Go: Go 1.24.7 standard library, linux/amd64 | `go/types` (the type checker) | 99.92% (44,074 of 44,110 edges) | 99.37% (44,373 of 44,654 calls); 99.56% where caller and callee are indexed |
 | Go: implementations, same tree | `go/types` | 100% (3,969 of 3,969) | 99.97% (3,969 of 3,970) |
 | Java: Guava `guava/src` (`v33.4.0`) | `javac` | 99.45% (14,689 of 14,770 edges) | 96.84% (14,689 of 15,168 calls inside Guava) |
+| Java, Spring Boot and Lombok: [spring-boot-realworld-example-app](https://github.com/gothinkster/spring-boot-realworld-example-app) `src/main/java` (`ee17e31`) | `javac` running Lombok | 97.50% (508 of 521 edges) | 95.13% (508 of 534 calls inside the app) |
 | Python: requests `src` (`3c7baaa`) | jedi 0.19.2 | 99.17% (239 of 241 edges) agree with jedi | 99.17% (239 of 241) of jedi's edges found |
 
 - Precision counts edges between two symbols of the repository; recall counts the distinct caller-to-callee pairs the reference finds. Edges matched only by method name are part of both: in Go they are 81 of 44,110 (85% right), in Java 60 of 14,770 (67% right). In Java, calls inside anonymous classes and lambdas count for the method creating them, and method references as calls, on both sides; counted that way, following anonymous classes and method references raised recall on Guava from 93.26% to 96.84% at the same precision.
+- The Spring application is a typical layered Spring Boot service: 93 source files, 46 of them using Lombok (`@Data`, `@Value`, `@Builder`, the constructor annotations). Its reference is javac with Lombok's annotation processor, so calls of generated members are in it, and calls made inside them (a generated `toString` calling the getters) are not. Of the 13 edges counted wrong, 9 are calls along a Lombok builder that javac could not attribute, because their arguments come from GraphQL types the build generates and the source tree does not have; they are right. The other 4 are name matches of a lambda parameter holding Spring's own `FieldError` to the getters of a class of the application. The 26 calls missed all go through type arguments of library generics: the value of an `Optional<User>`, an element of a `List<Node>`, the parameter of a lambda passed to `forEach` or `map` on a list. Counting every call the reference finds, inside the application or out, codeweft 0.8.2 found 509 of 834 (61%) and now finds 713 (85%): Lombok's members, method references and anonymous classes are the difference.
 - Calls that leave the repository are external references: in Guava 82% of the calls into the JDK and other libraries are found as such (`java.util.List.get`). In the standard library, 299 of the 375 calls into `vendor/` (dependencies, not indexed) are.
 - What remains in Go: calls through values the syntax cannot follow (function values, a variable narrowed by an earlier `if`), and code in the 2 files over the size limit. In Java: receivers that come out of generic library types (`map.get(k).foo()`), lambda parameters without stated types, and overloads with the same number of arguments in different classes. Python has no type checker that decides every call, so jedi is a reference to compare with, not ground truth; the four disagreements on requests are listed by `compare.py python` (two calls through attributes set at runtime on another class's objects, which jedi follows, and two where codeweft's answer is the more specific one).
 
@@ -350,6 +352,12 @@ Java (needs a JDK) and Python (needs jedi):
 ./bin/codeweft index --db /tmp/guava.db guava/guava/src
 javac -d /tmp/ct scripts/accuracy/java/CallTruth.java && java -cp /tmp/ct CallTruth guava/guava/src > /tmp/java.txt
 python3 scripts/accuracy/compare.py java /tmp/guava.db /tmp/java.txt
+
+# Spring with Lombok: Lombok's processor runs, and marks what it generates.
+echo 'lombok.addLombokGeneratedAnnotation = true' > realworld/lombok.config
+./bin/codeweft index --db /tmp/realworld.db realworld/src/main/java
+java -cp /tmp/ct CallTruth realworld/src/main/java -processorpath lombok-1.18.34.jar -cp lombok-1.18.34.jar > /tmp/spring.txt
+python3 scripts/accuracy/compare.py java /tmp/realworld.db /tmp/spring.txt
 
 ./bin/codeweft index --db /tmp/requests.db requests
 python3 -m venv /tmp/jedi && /tmp/jedi/bin/pip install jedi==0.19.2

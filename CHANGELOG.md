@@ -15,6 +15,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Lombok**: the members it generates (accessors from `@Getter`, `@Setter`, `@Data`, `@Value`, withers, the constructor annotations, `@Builder`'s builder) are indexed, so calls of them resolve and chains type through them.
 - **Java method references and anonymous classes**: `Type::method`, `this::method` and `Type::new` are calls, and calls inside an anonymous class belong to the method creating it, like a lambda's. On Guava this raises recall from 93.26% to 96.84% at the same precision (99.45%), measured with a `javac` reference that counts them the same way.
 
+- **Accuracy on Spring with Lombok**: the `javac` reference in `scripts/accuracy` runs annotation processors when given their options, leaving out calls made inside Lombok's generated members. On spring-boot-realworld-example-app, precision is 97.50% and recall 95.13%; the README lists what differs.
+
 ### Fixed
 
 - A Spring mapping's path was its first string anywhere in the annotation, so `@GetMapping(value = PATH, produces = "application/json")` was a route `application/json`. Only `value` or `path` is read now.
