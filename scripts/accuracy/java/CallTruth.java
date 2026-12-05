@@ -16,7 +16,14 @@ import java.util.stream.*;
  * (Foo::bar, Foo::new), as in codeweft; creating an anonymous subclass of
  * a class calls that class's constructor.
  *
- * Usage: javac -d /tmp/ct CallTruth.java && java -cp /tmp/ct CallTruth SRC_DIR > truth.txt
+ * Usage: javac -d /tmp/ct CallTruth.java && java -cp /tmp/ct CallTruth SRC_DIR [JAVAC_OPTION...] > truth.txt
+ *
+ * Annotation processors are off unless options are given, which replace
+ * -proc:none: for Lombok, "-processorpath lombok.jar -cp lombok.jar", with
+ * lombok.addLombokGeneratedAnnotation = true in a lombok.config above the
+ * sources. Calls to the members Lombok generates then resolve, and calls
+ * made inside them (toString() calling the getters) are left out: no one
+ * wrote them.
  */
 public class CallTruth {
     static String qual(Element e) {
@@ -36,6 +43,15 @@ public class CallTruth {
         return (pkg.isEmpty() ? "" : pkg + ".") + String.join(".", parts);
     }
 
+    // generated reports whether Lombok wrote a member (it marks them with
+    // @lombok.Generated when lombok.addLombokGeneratedAnnotation is set).
+    static boolean generated(Element e) {
+        for (var a : e.getAnnotationMirrors()) {
+            if (a.getAnnotationType().toString().equals("lombok.Generated")) return true;
+        }
+        return false;
+    }
+
     public static void main(String[] args) throws Exception {
         List<Path> files;
         try (Stream<Path> s = Files.walk(Path.of(args[0]))) {
@@ -43,7 +59,13 @@ public class CallTruth {
         }
         JavaCompiler jc = ToolProvider.getSystemJavaCompiler();
         StandardJavaFileManager fm = jc.getStandardFileManager(null, null, null);
-        JavacTask task = (JavacTask) jc.getTask(null, fm, d -> {}, List.of("-proc:none", "-Xmaxerrs", "100000"), null,
+        List<String> opts = new ArrayList<>(List.of("-Xmaxerrs", "100000"));
+        if (args.length > 1) {
+            opts.addAll(Arrays.asList(args).subList(1, args.length));
+        } else {
+            opts.add("-proc:none");
+        }
+        JavacTask task = (JavacTask) jc.getTask(null, fm, d -> {}, opts, null,
                 fm.getJavaFileObjectsFromPaths(files));
         Iterable<? extends CompilationUnitTree> units = task.parse();
         task.analyze();
@@ -57,7 +79,11 @@ public class CallTruth {
                     TreePath method = null;
                     for (TreePath p = getCurrentPath(); p != null; p = p.getParentPath()) {
                         Tree t = p.getLeaf();
-                        if (t instanceof MethodTree) method = p;
+                        if (t instanceof MethodTree) {
+                            Element e = trees.getElement(p);
+                            if (e != null && generated(e)) return null; // written by Lombok
+                            method = p;
+                        }
                         if (t instanceof ClassTree c) {
                             if (c.getSimpleName().toString().isEmpty()) { method = null; continue; }
                             if (method == null) return null;
