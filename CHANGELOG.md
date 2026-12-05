@@ -2,19 +2,18 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [0.9.0] - 2026-12-05
+
+Java and Spring: calls through interfaces, Lombok, generics and method references resolve; database tables, routes built from constants and service names link services together. Indexes built by 0.8 are rebuilt once on first use.
 
 ### Added
 
 - **Calls through interfaces**: the callers of a method, its callers graph and `find_tests` include calls naming an interface or superclass method it implements or overrides (in Go, an interface its method set satisfies), as with a Spring service injected by its interface. They are marked as such, and tests reached only that way are listed after the others.
 - **Database tables** in `get_service_links` (kind `table`): JPA entities, Spring Data JDBC tables and MongoDB collections, linked to their Spring Data repositories, `@Query` methods (JPQL and native SQL) and every method calling those repositories, each marked as a read or a write.
-
 - **Spring routes as clients reach them**: paths held in constants of other classes (`ApiPaths.ITEMS`, static imports, constants inherited from an interface), under the service's `server.servlet.context-path`, `spring.mvc.servlet.path` or `spring.webflux.base-path`. Constants of other classes also resolve in Kafka topics and other Java contracts.
 - **Service-aware HTTP links**: a call naming its service (`http://catalog/...`, `@FeignClient(name = "catalog")`, a base URL from configuration) links only to the routes of the service of that name (`spring.application.name`, or the repository in a workspace) when one is indexed.
-
 - **Lombok**: the members it generates (accessors from `@Getter`, `@Setter`, `@Data`, `@Value`, withers, the constructor annotations, `@Builder`'s builder) are indexed, so calls of them resolve and chains type through them.
 - **Java method references and anonymous classes**: `Type::method`, `this::method` and `Type::new` are calls, and calls inside an anonymous class belong to the method creating it, like a lambda's. On Guava this raises recall from 93.26% to 96.84% at the same precision (99.45%), measured with a `javac` reference that counts them the same way.
-
 - **Accuracy on Spring with Lombok**: the `javac` reference in `scripts/accuracy` runs annotation processors when given their options, leaving out calls made inside Lombok's generated members. On spring-boot-realworld-example-app, precision is 97.50% and recall 95.13%; the README lists what differs.
 - **Java generics**: values taken out of an `Optional<User>`, a `List<Node>`, a `Map<K, V>`, a `Stream` or a `Mono`, and the parameters of lambdas passed to `forEach`, `map`, `filter` or `ifPresent` on them, have the type argument's type, as do the results of the repository's own generic classes (`CursorPager<ArticleData>.getData()`). On spring-boot-realworld-example-app recall goes from 95.13% to 100% and precision from 97.50% to 97.62%; on Guava recall goes from 96.84% to 97.07% at the same precision. Indexes are rebuilt once, as the stored results carry type arguments now.
 
@@ -22,6 +21,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A Spring mapping's path was its first string anywhere in the annotation, so `@GetMapping(value = PATH, produces = "application/json")` was a route `application/json`. Only `value` or `path` is read now.
 - A Java call of a method inherited from outside the repository (`repository.save(...)` on a Spring Data repository) is recorded as a call of that method (`JpaRepository.save`) instead of being dropped or matched by name.
+- Symbols sharing a file, line and name (Lombok's constructors of one class) are listed in the same order on PostgreSQL as on SQLite.
 
 ## [0.8.2] - 2026-11-20
 
@@ -64,6 +64,7 @@ The first release. codeweft was developed as *codewiki* until this release.
 
 - Licensed under the Apache License 2.0 (commits before the switch were MIT).
 
+[0.9.0]: https://github.com/anjanikumarjangid/codeweft/releases/tag/v0.9.0
 [0.8.2]: https://github.com/anjanikumarjangid/codeweft/releases/tag/v0.8.2
 [0.8.1]: https://github.com/anjanikumarjangid/codeweft/releases/tag/v0.8.1
 [0.8.0]: https://github.com/anjanikumarjangid/codeweft/releases/tag/v0.8.0
