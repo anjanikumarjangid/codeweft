@@ -12,6 +12,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Spring routes as clients reach them**: paths held in constants of other classes (`ApiPaths.ITEMS`, static imports, constants inherited from an interface), under the service's `server.servlet.context-path`, `spring.mvc.servlet.path` or `spring.webflux.base-path`. Constants of other classes also resolve in Kafka topics and other Java contracts.
 - **Service-aware HTTP links**: a call naming its service (`http://catalog/...`, `@FeignClient(name = "catalog")`, a base URL from configuration) links only to the routes of the service of that name (`spring.application.name`, or the repository in a workspace) when one is indexed.
 
+- **Lombok**: the members it generates (accessors from `@Getter`, `@Setter`, `@Data`, `@Value`, withers, the constructor annotations, `@Builder`'s builder) are indexed, so calls of them resolve and chains type through them.
+- **Java method references and anonymous classes**: `Type::method`, `this::method` and `Type::new` are calls, and calls inside an anonymous class belong to the method creating it, like a lambda's. On Guava this raises recall from 93.26% to 96.84% at the same precision (99.45%), measured with a `javac` reference that counts them the same way.
+
 ### Fixed
 
 - A Spring mapping's path was its first string anywhere in the annotation, so `@GetMapping(value = PATH, produces = "application/json")` was a route `application/json`. Only `value` or `path` is read now.

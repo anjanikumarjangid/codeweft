@@ -33,11 +33,11 @@ func indexSample(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 12 Go (one of them generated), 19 Java, 8 Python, 6 TypeScript, 2
+	// 12 Go (one of them generated), 21 Java, 8 Python, 6 TypeScript, 2
 	// proto and 6 configuration files; test files are kept apart and not
 	// counted.
-	if res.Files != 53 || res.Generated != 1 || res.Skipped != 0 {
-		t.Fatalf("got %d files (%d generated), %d skipped; want 53 (1), 0", res.Files, res.Generated, res.Skipped)
+	if res.Files != 55 || res.Generated != 1 || res.Skipped != 0 {
+		t.Fatalf("got %d files (%d generated), %d skipped; want 55 (1), 0", res.Files, res.Generated, res.Skipped)
 	}
 	return st
 }
@@ -81,8 +81,8 @@ func TestReindexReplacesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files != 53 || syms != 243 {
-		t.Fatalf("after re-index: %d files, %d symbols; want 53 and 243", files, syms)
+	if files != 55 || syms != 274 {
+		t.Fatalf("after re-index: %d files, %d symbols; want 55 and 274", files, syms)
 	}
 	hits, err := st.Search("payment", store.SearchOptions{})
 	if err != nil {
@@ -447,7 +447,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 0 || res.Unchanged != 57 || res.Removed != 0 {
+	if res.Files != 0 || res.Unchanged != 59 || res.Removed != 0 {
 		t.Fatalf("no-op reindex: %+v", res)
 	}
 
@@ -470,7 +470,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 2 || res.Unchanged != 55 || res.Removed != 1 {
+	if res.Files != 2 || res.Unchanged != 57 || res.Removed != 1 {
 		t.Fatalf("reindex after changes: %+v", res)
 	}
 	if syms, _ := st.Lookup("ratelimit.TokenBucket"); len(syms) != 0 {
@@ -524,11 +524,11 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 53 default files + 3 Go, Java and TypeScript test files - 9 files
+	// 55 default files + 3 Go, Java and TypeScript test files - 9 files
 	// under py/ (8 Python files and a .env; the Python test file is under
 	// py/ too).
-	if res.Files != 47 {
-		t.Fatalf("indexed %d files, want 47", res.Files)
+	if res.Files != 49 {
+		t.Fatalf("indexed %d files, want 49", res.Files)
 	}
 	got, err := indexer.StoredOptions(st)
 	if err != nil {
@@ -549,8 +549,8 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 1 || res.Unchanged != 46 || res.Removed != 0 {
-		t.Fatalf("reindex with stored options: %+v; want 1 changed, 46 unchanged, 0 removed", res)
+	if res.Files != 1 || res.Unchanged != 48 || res.Removed != 0 {
+		t.Fatalf("reindex with stored options: %+v; want 1 changed, 48 unchanged, 0 removed", res)
 	}
 }
 
@@ -1061,8 +1061,8 @@ func TestGeneratedCode(t *testing.T) {
 	}
 	defer st2.Close()
 	res, err := indexer.Index("../../testdata/sample", st2, indexer.Options{SkipGenerated: true})
-	if err != nil || res.Files != 52 || res.Skipped != 1 {
-		t.Fatalf("SkipGenerated: %+v %v; want 52 files, 1 skipped", res, err)
+	if err != nil || res.Files != 54 || res.Skipped != 1 {
+		t.Fatalf("SkipGenerated: %+v %v; want 54 files, 1 skipped", res, err)
 	}
 	if syms, _ := st2.Lookup("ratelimit.GeneratedHelper"); len(syms) != 0 {
 		t.Error("generated symbol indexed with SkipGenerated")
@@ -2196,6 +2196,66 @@ func TestSpringRoutes(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("orders routes: %+v", eps)
+	}
+}
+
+// TestLombokAndReferences checks calls of members Lombok generates
+// (accessors, builders, constructors), method references and calls inside
+// anonymous classes.
+func TestLombokAndReferences(t *testing.T) {
+	st := indexSample(t)
+	callees := func(name string) string {
+		t.Helper()
+		syms, err := st.Lookup(name)
+		if err != nil || len(syms) != 1 {
+			t.Fatalf("lookup %s: %v %v", name, syms, err)
+		}
+		refs, err := st.Callees(syms[0].ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range refs {
+			out = append(out, strings.TrimPrefix(r.Qualified, "com.shop.ledger."))
+		}
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct{ name, want string }{
+		{"com.shop.ledger.InvoiceService.total", "Invoice.getCents"}, // Invoice::getCents
+		{"com.shop.ledger.InvoiceService.draft", "Invoice.InvoiceBuilder.build Invoice.InvoiceBuilder.cents Invoice.InvoiceBuilder.id Invoice.builder"},
+		{"com.shop.ledger.InvoiceService.pay", "Invoice.setPaid InvoiceService.audit"},
+		{"com.shop.ledger.InvoiceService.settled", "Invoice.isPaid"},                            // a boolean's getter
+		{"com.shop.ledger.InvoiceService.customerName", "Customer.getName Invoice.getCustomer"}, // @Value, through a getter's type
+		{"com.shop.ledger.InvoiceService.later", "InvoiceService.pay"},                          // inside new Runnable() { ... }
+		{"com.shop.ledger.InvoiceService.payer", "InvoiceService.pay"},                          // this::pay
+	} {
+		if got := callees(c.name); got != c.want {
+			t.Errorf("callees of %s:\n got: %s\nwant: %s", c.name, got, c.want)
+		}
+	}
+	// What Lombok generates, and what it leaves alone.
+	syms, err := st.Lookup("com.shop.ledger.Invoice.getId")
+	if err != nil || len(syms) != 1 || !strings.Contains(syms[0].Body, "draft") {
+		t.Errorf("written getId replaced: %+v %v", syms, err)
+	}
+	for name, want := range map[string]bool{
+		"com.shop.ledger.Invoice.setId": true, "com.shop.ledger.Invoice.getNotes": true,
+		"com.shop.ledger.Invoice.setNotes":  false, // final and initialized
+		"com.shop.ledger.Customer.setName":  false, // @Value
+		"com.shop.ledger.Customer.Customer": true,
+	} {
+		syms, _ := st.Lookup(name)
+		if (len(syms) > 0) != want {
+			t.Errorf("%s generated: %v, want %v", name, len(syms) > 0, want)
+		}
+	}
+	ctors, _ := st.Lookup("com.shop.ledger.Invoice.Invoice")
+	var sigs []string
+	for _, c := range ctors {
+		sigs = append(sigs, c.Signature)
+	}
+	if got := strings.Join(sigs, "; "); got != "public Invoice(); public Invoice(String id, long cents, boolean paid, Customer customer)" {
+		t.Errorf("constructors: %s", got)
 	}
 }
 
