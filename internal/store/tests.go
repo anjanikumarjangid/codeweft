@@ -18,6 +18,10 @@ type TestRef struct {
 	// Distance counts calls from the test to the symbol: 1 when the test
 	// calls it directly.
 	Distance int `json:"distance"`
+	// ThroughInterface: the path calls an interface or superclass method
+	// the symbol implements or overrides, so at run time it may reach
+	// another implementation instead.
+	ThroughInterface bool `json:"through_interface,omitempty"`
 }
 
 // TestsFor returns the tests that exercise the symbol with this id: test
@@ -31,28 +35,41 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 	// distance: a recursive query would follow every call path to a
 	// function called from thousands of places.
 	depth := map[int64]int{id: 0} // repository functions reaching id, by calls away
-	level := []int64{id}
+	// bridged marks functions that reach id only through a call naming an
+	// interface or superclass method it implements or overrides.
+	bridged := map[int64]bool{}
+	level, err := s.withSupers([]int64{id}, depth, bridged, 0)
+	if err != nil {
+		return nil, 0, err
+	}
 	for d := 1; d <= callerDepth && len(level) > 0; d++ {
 		var next []int64
-		err := s.inChunks(level, `SELECT DISTINCT from_id FROM edges WHERE to_id IN (%s)`, func(rows *sql.Rows) error {
-			var from int64
-			if err := rows.Scan(&from); err != nil {
+		err := s.inChunks(level, `SELECT DISTINCT from_id, to_id FROM edges WHERE to_id IN (%s)`, func(rows *sql.Rows) error {
+			var from, to int64
+			if err := rows.Scan(&from, &to); err != nil {
 				return err
 			}
-			if _, seen := depth[from]; !seen {
-				depth[from] = d
+			old, seen := depth[from]
+			switch {
+			case !seen:
+				depth[from], bridged[from] = d, bridged[to]
 				next = append(next, from)
+			case old == d && !bridged[to]:
+				bridged[from] = false // a direct path at the same distance wins
 			}
 			return nil
 		})
 		if err != nil {
 			return nil, 0, err
 		}
-		level = next
+		if level, err = s.withSupers(next, depth, bridged, d); err != nil {
+			return nil, 0, err
+		}
 	}
 	type reach struct {
-		d   int
-		via int64
+		d       int
+		via     int64
+		bridged bool
 	}
 	tests := map[int64]reach{} // test functions (entry points and helpers)
 	reached := make([]int64, 0, len(depth))
@@ -60,13 +77,13 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 		reached = append(reached, f)
 	}
 	var frontier []int64
-	err := s.inChunks(reached, `SELECT from_test, to_id FROM test_edges WHERE to_id IN (%s)`, func(rows *sql.Rows) error {
+	err = s.inChunks(reached, `SELECT from_test, to_id FROM test_edges WHERE to_id IN (%s)`, func(rows *sql.Rows) error {
 		var t, to int64
 		if err := rows.Scan(&t, &to); err != nil {
 			return err
 		}
-		r := reach{depth[to] + 1, to}
-		if old, seen := tests[t]; !seen || r.d < old.d || (r.d == old.d && r.via < old.via) {
+		r := reach{depth[to] + 1, to, bridged[to]}
+		if old, seen := tests[t]; !seen || r.d < old.d || (r.d == old.d && better(r.bridged, old.bridged, r.via, old.via)) {
 			if !seen {
 				frontier = append(frontier, t)
 			}
@@ -91,8 +108,8 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 			if err := rows.Scan(&t, &helper); err != nil {
 				return err
 			}
-			r := reach{tests[helper].d + 1, tests[helper].via}
-			if old, seen := tests[t]; !seen || r.d < old.d {
+			r := reach{tests[helper].d + 1, tests[helper].via, tests[helper].bridged}
+			if old, seen := tests[t]; !seen || r.d < old.d || (r.d == old.d && old.bridged && !r.bridged) {
 				next = append(next, t)
 				tests[t] = r
 			}
@@ -123,7 +140,7 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 			return err
 		}
 		r.Location = fmt.Sprintf("%s:%d", path, line)
-		r.Distance, r.via = tests[t].d, tests[t].via
+		r.Distance, r.via, r.ThroughInterface = tests[t].d, tests[t].via, tests[t].bridged
 		entries = append(entries, r)
 		return nil
 	})
@@ -133,6 +150,9 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].Distance != entries[j].Distance {
 			return entries[i].Distance < entries[j].Distance
+		}
+		if entries[i].ThroughInterface != entries[j].ThroughInterface {
+			return !entries[i].ThroughInterface // tests that surely reach it first
 		}
 		return entries[i].Qualified < entries[j].Qualified
 	})
@@ -148,6 +168,41 @@ func (s *Store) TestsFor(id int64, callerDepth, helperDepth, limit int) ([]TestR
 		out = append(out, e.TestRef)
 	}
 	return out, total, nil
+}
+
+// withSupers adds to level the methods its methods implement or override,
+// at the same distance d: a test calling an interface method reaches the
+// implementations as directly as one calling them by name.
+func (s *Store) withSupers(level []int64, depth map[int64]int, bridged map[int64]bool, d int) ([]int64, error) {
+	frontier := level
+	for i := 0; i < maxBridge && len(frontier) > 0; i++ {
+		ups, err := s.superMethods(frontier)
+		if err != nil {
+			return nil, err
+		}
+		var next []int64
+		for _, m := range frontier {
+			for _, up := range ups[m] {
+				if _, seen := depth[up]; !seen {
+					depth[up], bridged[up] = d, true
+					next = append(next, up)
+				}
+			}
+		}
+		level = append(level, next...)
+		frontier = next
+	}
+	return level, nil
+}
+
+// better reports whether a path (bridged a, via a) beats another at the
+// same distance: one reaching the symbol directly first, then the lower id,
+// so answers are stable.
+func better(aBridged, bBridged bool, aVia, bVia int64) bool {
+	if aBridged != bBridged {
+		return !aBridged
+	}
+	return aVia < bVia
 }
 
 // inChunks runs a query with an IN list (%s in q) over ids, a few hundred

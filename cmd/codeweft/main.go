@@ -496,7 +496,11 @@ func runTests(args []string) error {
 		return printJSON(tests)
 	}
 	for _, t := range tests {
-		fmt.Printf("%-60s %d  via %s  %s\n", t.Qualified, t.Distance, t.Via, t.Location)
+		note := ""
+		if t.ThroughInterface {
+			note = "  (through an interface call)"
+		}
+		fmt.Printf("%-60s %d  via %s  %s%s\n", t.Qualified, t.Distance, t.Via, t.Location, note)
 	}
 	fmt.Fprintf(os.Stderr, "%d test(s)\n", total)
 	return nil

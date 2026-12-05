@@ -120,6 +120,28 @@ func TestGetSymbol(t *testing.T) {
 	}
 }
 
+// TestCallersThroughInterface: an implementation's callers include those
+// calling it through the interface it implements, said as such.
+func TestCallersThroughInterface(t *testing.T) {
+	cs := connect(t)
+	out := callText(t, cs, "get_symbol", map[string]any{"name": "com.shop.orders.InMemoryOrderRepository.save"})
+	for _, want := range []string{
+		"com.shop.orders.OrderService.place at",
+		"(through com.shop.orders.OrderRepository.save, which it implements or overrides)",
+		"com.shop.orders.OrderServiceTest.placeCreatesAnOrder",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get_symbol output missing %q:\n%s", want, out)
+		}
+	}
+	out = callText(t, cs, "get_dependency_graph", map[string]any{
+		"symbol": "com.shop.orders.InMemoryOrderRepository.save", "direction": "callers"})
+	if !strings.Contains(out, "- com.shop.orders.OrderService.place [") ||
+		!strings.Contains(out, "(through com.shop.orders.OrderRepository.save)") {
+		t.Errorf("callers graph missing the call through the interface:\n%s", out)
+	}
+}
+
 func TestDependencyGraph(t *testing.T) {
 	cs := connect(t)
 	out := callText(t, cs, "get_dependency_graph", map[string]any{"symbol": "checkout.Checkout", "depth": 2})

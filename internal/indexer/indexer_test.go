@@ -353,6 +353,59 @@ func TestCallersAndGraph(t *testing.T) {
 	}
 }
 
+// TestInterfaceBridging checks that calls through an interface or a
+// superclass method count as calls of the methods implementing or
+// overriding it, as with a Spring service injected by its interface.
+func TestInterfaceBridging(t *testing.T) {
+	st := indexSample(t)
+	callers := func(name string) string {
+		t.Helper()
+		syms, err := st.Lookup(name)
+		if err != nil || len(syms) != 1 {
+			t.Fatalf("lookup %s: %v %v", name, syms, err)
+		}
+		refs, err := st.Callers(syms[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range refs {
+			s := r.Qualified
+			if r.Via != "" {
+				s += " via " + r.Via
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, c := range []struct{ name, want string }{
+		// Java: OrderService.place calls repo.save on the interface.
+		{"com.shop.orders.InMemoryOrderRepository.save",
+			"com.shop.orders.CountingOrderRepository.save, com.shop.orders.OrderService.place via com.shop.orders.OrderRepository.save"},
+		// Two levels up: Counting overrides InMemory, which implements the
+		// interface. Its own super.save() call is not a call of itself.
+		{"com.shop.orders.CountingOrderRepository.save",
+			"com.shop.orders.OrderService.place via com.shop.orders.OrderRepository.save"},
+		// Go: method sets. PaymentService calls the Gateway interface.
+		{"payments.StripeGateway.Charge", "payments.PaymentService.ProcessPayment via payments.Gateway.Charge"},
+		// The interface method itself is unchanged.
+		{"com.shop.orders.OrderRepository.save", "com.shop.orders.OrderService.place"},
+	} {
+		if got := callers(c.name); got != c.want {
+			t.Errorf("callers of %s:\n got: %s\nwant: %s", c.name, got, c.want)
+		}
+	}
+	// The dependency graph follows the same calls.
+	syms, _ := st.Lookup("com.shop.orders.InMemoryOrderRepository.findById")
+	g, _, err := st.Graph(syms[0], "callers", 2, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Children) != 0 {
+		t.Errorf("findById has no callers, got %+v", g.Children)
+	}
+}
+
 // copyTree copies the fixture repo so a test can modify it.
 func copyTree(t *testing.T, src string) string {
 	t.Helper()
@@ -695,7 +748,11 @@ func TestTestsFor(t *testing.T) {
 		}
 		var out []string
 		for _, r := range refs {
-			out = append(out, fmt.Sprintf("%s[%d via %s]", r.Qualified, r.Distance, r.Via))
+			mark := ""
+			if r.ThroughInterface {
+				mark = " through interface"
+			}
+			out = append(out, fmt.Sprintf("%s[%d via %s%s]", r.Qualified, r.Distance, r.Via, mark))
 		}
 		return strings.Join(out, " ")
 	}
@@ -714,6 +771,10 @@ func TestTestsFor(t *testing.T) {
 		// reserve -> ItemRepository.get -> Item: the reserve test counts too.
 		{"py.inventory.models.Item", "py.inventory.test_stock.TestItem.test_item_keeps_count[1 via py.inventory.models.Item] py.inventory.test_stock.test_reserve_fails_without_stock[3 via py.inventory.stock.StockService.reserve]"},
 		{"payments.Gateway.Charge", ""},
+		// Through the interface: place calls repo.save on an injected
+		// OrderRepository, which both repositories implement.
+		{"com.shop.orders.InMemoryOrderRepository.save", "com.shop.orders.OrderServiceTest.placeCreatesAnOrder[2 via com.shop.orders.OrderService.place through interface]"},
+		{"com.shop.orders.CountingOrderRepository.save", "com.shop.orders.OrderServiceTest.placeCreatesAnOrder[2 via com.shop.orders.OrderService.place through interface]"},
 	} {
 		if got := tests(c.name); got != c.want {
 			t.Errorf("tests for %s:\n got: %s\nwant: %s", c.name, got, c.want)
