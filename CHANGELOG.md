@@ -9,8 +9,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Calls through interfaces**: the callers of a method, its callers graph and `find_tests` include calls naming an interface or superclass method it implements or overrides (in Go, an interface its method set satisfies), as with a Spring service injected by its interface. They are marked as such, and tests reached only that way are listed after the others.
 - **Database tables** in `get_service_links` (kind `table`): JPA entities, Spring Data JDBC tables and MongoDB collections, linked to their Spring Data repositories, `@Query` methods (JPQL and native SQL) and every method calling those repositories, each marked as a read or a write.
 
+- **Spring routes as clients reach them**: paths held in constants of other classes (`ApiPaths.ITEMS`, static imports, constants inherited from an interface), under the service's `server.servlet.context-path`, `spring.mvc.servlet.path` or `spring.webflux.base-path`. Constants of other classes also resolve in Kafka topics and other Java contracts.
+- **Service-aware HTTP links**: a call naming its service (`http://catalog/...`, `@FeignClient(name = "catalog")`, a base URL from configuration) links only to the routes of the service of that name (`spring.application.name`, or the repository in a workspace) when one is indexed.
+
 ### Fixed
 
+- A Spring mapping's path was its first string anywhere in the annotation, so `@GetMapping(value = PATH, produces = "application/json")` was a route `application/json`. Only `value` or `path` is read now.
 - A Java call of a method inherited from outside the repository (`repository.save(...)` on a Spring Data repository) is recorded as a call of that method (`JpaRepository.save`) instead of being dropped or matched by name.
 
 ## [0.8.2] - 2026-11-20

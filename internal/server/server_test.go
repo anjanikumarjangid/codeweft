@@ -243,7 +243,7 @@ func TestOverviewAndAPIs(t *testing.T) {
 	cs := connect(t)
 	o := callText(t, cs, "get_architecture_overview", map[string]any{})
 	for _, want := range []string{
-		"Languages: java (14 files), go (12 files), python (8 files), typescript (6 files), proto (2 files)",
+		"Languages: java (19 files), go (12 files), python (8 files), typescript (6 files), proto (2 files)",
 		"HTTP frameworks:",
 		"- checkout/cmd/server/main.main at checkout/cmd/server/main.go:11",
 		"- payments [go, 1 file(s), 28 symbols] - Package payments processes customer payments.",
@@ -254,7 +254,7 @@ func TestOverviewAndAPIs(t *testing.T) {
 		}
 	}
 	apis := callText(t, cs, "list_apis", map[string]any{"method": "post"})
-	for _, want := range []string{"4 endpoint(s) with method POST", "POST    /orders", "-> checkout.handleCheckout (checkout/http.go:23) [net/http]"} {
+	for _, want := range []string{"5 endpoint(s) with method POST", "POST    /orders", "-> checkout.handleCheckout (checkout/http.go:23) [net/http]"} {
 		if !strings.Contains(apis, want) {
 			t.Errorf("list_apis missing %q:\n%s", want, apis)
 		}

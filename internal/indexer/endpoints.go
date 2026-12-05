@@ -150,7 +150,8 @@ var requestMethod = regexp.MustCompile(`RequestMethod\.([A-Z]+)`)
 
 // javaRoute reads Spring (@GetMapping, @RequestMapping, ...) and JAX-RS
 // (@Path with @GET, ...) annotations from a modifiers node.
-func javaRoute(mods *sitter.Node, src []byte) (method, path, framework string, ok bool) {
+func (jf *javaFile) javaRoute(mods *sitter.Node) (method, path, framework string, ok bool) {
+	src := jf.src
 	for _, a := range namedChildren(mods) {
 		if a.Type() != "annotation" && a.Type() != "marker_annotation" {
 			continue
@@ -158,23 +159,16 @@ func javaRoute(mods *sitter.Node, src []byte) (method, path, framework string, o
 		name := text(field(a, "name"), src)
 		name = name[strings.LastIndex(name, ".")+1:]
 		args := field(a, "arguments")
-		first := ""
-		walk(args, func(n *sitter.Node) bool {
-			if first == "" && n.Type() == "string_literal" {
-				first = strings.Trim(text(n, src), `"`)
-			}
-			return first == ""
-		})
 		switch name {
 		case "GetMapping", "PostMapping", "PutMapping", "PatchMapping", "DeleteMapping":
-			method, path, framework, ok = strings.ToUpper(strings.TrimSuffix(name, "Mapping")), first, "spring", true
+			method, path, framework, ok = strings.ToUpper(strings.TrimSuffix(name, "Mapping")), jf.routePath(a), "spring", true
 		case "RequestMapping":
-			method, path, framework, ok = "ANY", first, "spring", true
+			method, path, framework, ok = "ANY", jf.routePath(a), "spring", true
 			if m := requestMethod.FindStringSubmatch(text(args, src)); m != nil {
 				method = m[1]
 			}
 		case "Path":
-			path, framework, ok = first, "jax-rs", true
+			path, framework, ok = jf.routePath(a), "jax-rs", true
 			if method == "" {
 				method = "ANY"
 			}
@@ -183,6 +177,28 @@ func javaRoute(mods *sitter.Node, src []byte) (method, path, framework string, o
 		}
 	}
 	return
+}
+
+// routePath evaluates the path of a mapping annotation: its value or path
+// element (the first, for an array of paths), through string constants,
+// also those of other classes. Other elements (produces = "...") are not
+// paths. Parts that cannot be evaluated become "*".
+func (jf *javaFile) routePath(a *sitter.Node) string {
+	v := jf.annotationValue(a, "value")
+	if v == nil {
+		v = jf.annotationValue(a, "path")
+	}
+	if v == nil {
+		return ""
+	}
+	if v.Type() == "element_value_array_initializer" {
+		kids := namedChildren(v)
+		if len(kids) == 0 {
+			return ""
+		}
+		v = kids[0]
+	}
+	return jf.template(v)
 }
 
 // pythonRoute reads Flask/FastAPI decorators: @app.route("/x", methods=[...]),

@@ -1,0 +1,6 @@
+spring:
+  application:
+    name: stock
+server:
+  servlet:
+    context-path: /api

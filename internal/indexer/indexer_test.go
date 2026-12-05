@@ -33,11 +33,11 @@ func indexSample(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 12 Go (one of them generated), 14 Java, 8 Python, 6 TypeScript, 2
-	// proto and 4 configuration files; test files are kept apart and not
+	// 12 Go (one of them generated), 19 Java, 8 Python, 6 TypeScript, 2
+	// proto and 6 configuration files; test files are kept apart and not
 	// counted.
-	if res.Files != 46 || res.Generated != 1 || res.Skipped != 0 {
-		t.Fatalf("got %d files (%d generated), %d skipped; want 46 (1), 0", res.Files, res.Generated, res.Skipped)
+	if res.Files != 53 || res.Generated != 1 || res.Skipped != 0 {
+		t.Fatalf("got %d files (%d generated), %d skipped; want 53 (1), 0", res.Files, res.Generated, res.Skipped)
 	}
 	return st
 }
@@ -81,8 +81,8 @@ func TestReindexReplacesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files != 46 || syms != 228 {
-		t.Fatalf("after re-index: %d files, %d symbols; want 46 and 228", files, syms)
+	if files != 53 || syms != 243 {
+		t.Fatalf("after re-index: %d files, %d symbols; want 53 and 243", files, syms)
 	}
 	hits, err := st.Search("payment", store.SearchOptions{})
 	if err != nil {
@@ -447,7 +447,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 0 || res.Unchanged != 50 || res.Removed != 0 {
+	if res.Files != 0 || res.Unchanged != 57 || res.Removed != 0 {
 		t.Fatalf("no-op reindex: %+v", res)
 	}
 
@@ -470,7 +470,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 2 || res.Unchanged != 48 || res.Removed != 1 {
+	if res.Files != 2 || res.Unchanged != 55 || res.Removed != 1 {
 		t.Fatalf("reindex after changes: %+v", res)
 	}
 	if syms, _ := st.Lookup("ratelimit.TokenBucket"); len(syms) != 0 {
@@ -524,11 +524,11 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 46 default files + 3 Go, Java and TypeScript test files - 9 files
+	// 53 default files + 3 Go, Java and TypeScript test files - 9 files
 	// under py/ (8 Python files and a .env; the Python test file is under
 	// py/ too).
-	if res.Files != 40 {
-		t.Fatalf("indexed %d files, want 40", res.Files)
+	if res.Files != 47 {
+		t.Fatalf("indexed %d files, want 47", res.Files)
 	}
 	got, err := indexer.StoredOptions(st)
 	if err != nil {
@@ -549,8 +549,8 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 1 || res.Unchanged != 39 || res.Removed != 0 {
-		t.Fatalf("reindex with stored options: %+v; want 1 changed, 39 unchanged, 0 removed", res)
+	if res.Files != 1 || res.Unchanged != 46 || res.Removed != 0 {
+		t.Fatalf("reindex with stored options: %+v; want 1 changed, 46 unchanged, 0 removed", res)
 	}
 }
 
@@ -645,6 +645,10 @@ func TestEndpointsAndOverview(t *testing.T) {
 	want := []string{
 		"GET /admin/orders/:id -> web/src/orders/controller.AdminController.show [nestjs] web/src/orders/controller.ts:9",
 		"POST /api/v1/checkout -> checkout.handleCheckout [net/http] checkout/http.go:23",
+		// Spring: paths from constants, under the service's context path.
+		"POST /api/v1/items -> com.shop.catalog.ItemController.create [spring] java-catalog/com/shop/catalog/ItemController.java:21",
+		"GET /api/v1/items/{id} -> com.shop.catalog.ItemController.get [spring] java-catalog/com/shop/catalog/ItemController.java:16",
+		"GET /api/v1/items/{id} -> com.shop.stock.StockController.level [spring] java-stock/com/shop/stock/StockController.java:12",
 		"GET /api/v1/orders/{id} -> checkout.Handler.getOrder [net/http] checkout/http.go:27",
 		"GET /inventory/stock/{sku} -> py.inventory.api.get_stock [fastapi] py/inventory/api.py:9",
 		"POST /inventory/stock/{sku}/reserve -> py.inventory.api.reserve [fastapi] py/inventory/api.py:15",
@@ -662,7 +666,7 @@ func TestEndpointsAndOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(o.Languages) != 5 || o.Endpoints != 9 {
+	if len(o.Languages) != 5 || o.Endpoints != 12 {
 		t.Errorf("overview languages=%v endpoints=%d", o.Languages, o.Endpoints)
 	}
 	entries := map[string]bool{}
@@ -1057,8 +1061,8 @@ func TestGeneratedCode(t *testing.T) {
 	}
 	defer st2.Close()
 	res, err := indexer.Index("../../testdata/sample", st2, indexer.Options{SkipGenerated: true})
-	if err != nil || res.Files != 45 || res.Skipped != 1 {
-		t.Fatalf("SkipGenerated: %+v %v; want 45 files, 1 skipped", res, err)
+	if err != nil || res.Files != 52 || res.Skipped != 1 {
+		t.Fatalf("SkipGenerated: %+v %v; want 52 files, 1 skipped", res, err)
 	}
 	if syms, _ := st2.Lookup("ratelimit.GeneratedHelper"); len(syms) != 0 {
 		t.Error("generated symbol indexed with SkipGenerated")
@@ -1504,6 +1508,12 @@ func TestHTTPLinks(t *testing.T) {
 		"POST /api/v1/checkout: com.shop.orders.CheckoutClient.checkout -> checkout.handleCheckout [exact]",
 		// TypeScript, its base URL from process.env.CHECKOUT_URL set in web/.env.
 		"POST /api/v1/checkout: web/src/api/client.checkout -> checkout.handleCheckout [exact]",
+		// Calls naming the catalog service reach only its route; the one
+		// naming no service reaches both services on the path.
+		"GET /api/v1/items/*: com.shop.stock.CatalogApi.item -> com.shop.catalog.ItemController.get [exact]",
+		"GET /api/v1/items/*: com.shop.stock.CatalogClient.anywhere -> com.shop.catalog.ItemController.get [pattern]",
+		"GET /api/v1/items/*: com.shop.stock.CatalogClient.anywhere -> com.shop.stock.StockController.level [pattern]",
+		"GET /api/v1/items/*: com.shop.stock.CatalogClient.item -> com.shop.catalog.ItemController.get [pattern]",
 		"GET /api/v1/orders/*: com.shop.orders.CheckoutOrders.find -> checkout.Handler.getOrder [pattern]",
 		"GET /inventory/stock/*: checkout.stockLevel -> py.inventory.api.get_stock [pattern]",
 		"POST /inventory/stock/*/reserve: checkout.reserveRequest -> py.inventory.api.reserve [pattern]",
@@ -1523,7 +1533,7 @@ func TestHTTPLinks(t *testing.T) {
 	for _, p := range res.Unreferring {
 		unused = append(unused, p.Method+" "+p.Name)
 	}
-	if strings.Join(unused, ", ") != "GET /admin/orders/*, POST /web/orders, GET /web/orders/*" {
+	if strings.Join(unused, ", ") != "POST /api/v1/items, GET /admin/orders/*, POST /web/orders, GET /web/orders/*" {
 		t.Errorf("unused routes: %v", unused)
 	}
 }
@@ -2131,6 +2141,61 @@ func TestSQLTables(t *testing.T) {
 		if got := store.PhysicalName(in); got != want {
 			t.Errorf("PhysicalName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestSpringRoutes checks Spring routes whose paths come from constants of
+// other classes (a static import, Paths.ITEMS, an interface's constant)
+// and from the service's context path, and that a call naming its service
+// links only to that service's routes.
+func TestSpringRoutes(t *testing.T) {
+	st := indexSample(t)
+	eps, err := st.ListEndpoints(store.EndpointFilter{Path: "/items"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range eps {
+		got = append(got, e.Method+" "+e.Path+" "+e.Handler)
+	}
+	want := "POST /api/v1/items com.shop.catalog.ItemController.create, " +
+		"GET /api/v1/items/{id} com.shop.catalog.ItemController.get, " +
+		"GET /api/v1/items/{id} com.shop.stock.StockController.level"
+	if g := strings.Join(got, ", "); g != want {
+		t.Errorf("routes:\n got: %s\nwant: %s", g, want)
+	}
+	rows, err := st.Contracts(store.ContractHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ends []links.End
+	for _, r := range rows {
+		ends = append(ends, links.End{ContractRow: r})
+	}
+	got = nil
+	for _, l := range links.Match(ends).Links {
+		if strings.HasPrefix(l.From.Symbol, "com.shop.stock.") {
+			got = append(got, l.From.Symbol+" -> "+l.To.Symbol+" ("+l.To.Service+")")
+		}
+	}
+	want = "com.shop.stock.CatalogApi.item -> com.shop.catalog.ItemController.get (catalog)\n" +
+		// No service named: both services serving the path.
+		"com.shop.stock.CatalogClient.anywhere -> com.shop.catalog.ItemController.get (catalog)\n" +
+		"com.shop.stock.CatalogClient.anywhere -> com.shop.stock.StockController.level (stock)\n" +
+		"com.shop.stock.CatalogClient.item -> com.shop.catalog.ItemController.get (catalog)"
+	if g := strings.Join(got, "\n"); g != want {
+		t.Errorf("links:\n%s\nwant:\n%s", g, want)
+	}
+	// The orders service's routes get neither service's context path.
+	eps, _ = st.ListEndpoints(store.EndpointFilter{Path: "/orders/{id}"})
+	found := false
+	for _, e := range eps {
+		if e.Handler == "com.shop.orders.OrderController.get" {
+			found = e.Path == "/orders/{id}"
+		}
+	}
+	if !found {
+		t.Errorf("orders routes: %+v", eps)
 	}
 }
 

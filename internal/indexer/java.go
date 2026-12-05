@@ -5,6 +5,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/java"
@@ -307,12 +308,12 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 	isInterface := n.Type() == "interface_declaration"
 	jf.supertypes(n, qual)
 	classPrefix := ""
-	if _, p, _, ok := javaRoute(modifiersOf(n), jf.src); ok {
+	if _, p, _, ok := jf.javaRoute(modifiersOf(n)); ok {
 		classPrefix = p
 	}
 	// An @FeignClient interface declares the HTTP calls this service makes:
 	// its mapped methods are uses, not routes.
-	feignPrefix, feign := jf.feignClient(modifiersOf(n))
+	feignPrefix, feignBase, feign := jf.feignClient(modifiersOf(n))
 	if feign {
 		classPrefix = joinRoute(feignPrefix, classPrefix)
 	}
@@ -424,7 +425,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 					}
 				})
 			}
-			if method, p, fw, ok := javaRoute(modifiersOf(m), jf.src); ok && method != "" {
+			if method, p, fw, ok := jf.javaRoute(modifiersOf(m)); ok && method != "" {
 				route := joinRoute(classPrefix, p)
 				if route == "" {
 					route = "/"
@@ -434,6 +435,11 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 						method = ""
 					}
 					if c, ok := httpUse(method, route, mq, line(m)); ok {
+						// The service the client calls: its url, or its name,
+						// which Spring Cloud resolves as a service id.
+						if feignBase != "" {
+							c.Detail = strings.TrimSuffix(feignBase, "/") + c.Detail
+						}
 						jf.res.Contracts = append(jf.res.Contracts, c)
 					}
 					continue
@@ -749,11 +755,33 @@ func (jf *javaFile) stringConsts(m *sitter.Node) {
 		if d.Type() == "variable_declarator" {
 			if v := field(d, "value"); v != nil {
 				if s := jf.template(v); !strings.Contains(s, "*") {
-					jf.consts[text(field(d, "name"), jf.src)] = s
+					name := text(field(d, "name"), jf.src)
+					jf.consts[name] = s
+					// Stored, so that other files' references to it
+					// (Paths.ORDERS, a static import) resolve once
+					// everything is indexed, even after only they change.
+					if jf.class != "" {
+						jf.res.Properties = append(jf.res.Properties, store.Property{
+							Key: store.JavaConstKey + jf.class + "." + name, Value: s, Line: line(d)})
+					}
 				}
 			}
 		}
 	}
+}
+
+// constName reports whether an identifier is written like a constant
+// (ORDERS_PATH), so a reference to it is worth resolving across files.
+func constName(s string) bool {
+	if s == "" || !unicode.IsUpper(rune(s[0])) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsUpper(r) && !unicode.IsDigit(r) && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // template evaluates a Java string expression as far as the source
@@ -775,8 +803,25 @@ func (jf *javaFile) template(n *sitter.Node) string {
 			return jf.template(field(n, "left")) + jf.template(field(n, "right"))
 		}
 	case "identifier":
-		if v, ok := jf.consts[text(n, jf.src)]; ok {
+		name := text(n, jf.src)
+		if v, ok := jf.consts[name]; ok {
 			return v
+		}
+		if constName(name) {
+			if owner := jf.statics[name]; owner != "" { // import static a.b.Paths.ORDERS
+				return store.JavaConstRef("@"+owner, name)
+			}
+			if jf.class != "" { // inherited from a supertype (an interface of constants)
+				return store.JavaConstRef("="+jf.class, name)
+			}
+		}
+	case "field_access":
+		// Paths.ORDERS, Outer.Paths.ORDERS: a constant of another class.
+		obj, fld := field(n, "object"), text(field(n, "field"), jf.src)
+		if obj != nil && constName(fld) && isCapitalized(text(obj, jf.src)) {
+			if ref := jf.nameRef(text(obj, jf.src)); ref != "" {
+				return store.JavaConstRef(ref, fld)
+			}
 		}
 	case "method_invocation":
 		obj, name := field(n, "object"), text(field(n, "name"), jf.src)
@@ -794,9 +839,11 @@ func (jf *javaFile) template(n *sitter.Node) string {
 	return "*"
 }
 
-// feignClient reports whether a type is an @FeignClient interface, and the
-// path prefix its annotation declares (path = "/api").
-func (jf *javaFile) feignClient(mods *sitter.Node) (string, bool) {
+// feignClient reports whether a type is an @FeignClient interface, the
+// path prefix its annotation declares (path = "/api"), and the base of the
+// URLs it calls: its url, else http:// and its name, the id of the service
+// Spring Cloud LoadBalancer reaches ("" when neither is known).
+func (jf *javaFile) feignClient(mods *sitter.Node) (string, string, bool) {
 	for _, a := range namedChildren(mods) {
 		if a.Type() != "annotation" && a.Type() != "marker_annotation" {
 			continue
@@ -811,9 +858,19 @@ func (jf *javaFile) feignClient(mods *sitter.Node) (string, bool) {
 				prefix = jf.template(field(p, "value"))
 			}
 		}
-		return prefix, true
+		base := jf.annotationArg(a, "url")
+		if base == "" {
+			name := jf.annotationArg(a, "name")
+			if name == "" {
+				name = jf.annotationArg(a, "value")
+			}
+			if name != "" && !strings.Contains(name, "${") {
+				base = "http://" + name
+			}
+		}
+		return prefix, base, true
 	}
-	return "", false
+	return "", "", false
 }
 
 // restTemplateMethods maps RestTemplate methods to the HTTP method they send.
