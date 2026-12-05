@@ -1085,8 +1085,8 @@
     "kind": "class",
     "signature": "class InvoiceService",
     "doc": "Works with invoices through their generated members.",
-    "start_line": 7,
-    "end_line": 45,
+    "start_line": 10,
+    "end_line": 62,
     "exported": false
   },
   {
@@ -1097,8 +1097,8 @@
     "qualified": "com.shop.ledger.InvoiceService.total",
     "kind": "method",
     "signature": "long total(List\u003cInvoice\u003e invoices)",
-    "start_line": 8,
-    "end_line": 10,
+    "start_line": 11,
+    "end_line": 13,
     "exported": false
   },
   {
@@ -1109,8 +1109,8 @@
     "qualified": "com.shop.ledger.InvoiceService.draft",
     "kind": "method",
     "signature": "Invoice draft(String id)",
-    "start_line": 12,
-    "end_line": 14,
+    "start_line": 15,
+    "end_line": 17,
     "exported": false
   },
   {
@@ -1121,8 +1121,8 @@
     "qualified": "com.shop.ledger.InvoiceService.pay",
     "kind": "method",
     "signature": "void pay(Invoice invoice)",
-    "start_line": 16,
-    "end_line": 19,
+    "start_line": 19,
+    "end_line": 22,
     "exported": false
   },
   {
@@ -1133,8 +1133,8 @@
     "qualified": "com.shop.ledger.InvoiceService.settled",
     "kind": "method",
     "signature": "boolean settled(Invoice invoice)",
-    "start_line": 21,
-    "end_line": 23,
+    "start_line": 24,
+    "end_line": 26,
     "exported": false
   },
   {
@@ -1145,8 +1145,8 @@
     "qualified": "com.shop.ledger.InvoiceService.customerName",
     "kind": "method",
     "signature": "String customerName(Invoice invoice)",
-    "start_line": 25,
-    "end_line": 27,
+    "start_line": 28,
+    "end_line": 30,
     "exported": false
   },
   {
@@ -1157,8 +1157,8 @@
     "qualified": "com.shop.ledger.InvoiceService.later",
     "kind": "method",
     "signature": "void later(Invoice invoice)",
-    "start_line": 29,
-    "end_line": 37,
+    "start_line": 32,
+    "end_line": 40,
     "exported": false
   },
   {
@@ -1169,8 +1169,8 @@
     "qualified": "com.shop.ledger.InvoiceService.payer",
     "kind": "method",
     "signature": "Consumer\u003cInvoice\u003e payer()",
-    "start_line": 39,
-    "end_line": 41,
+    "start_line": 42,
+    "end_line": 44,
     "exported": false
   },
   {
@@ -1181,8 +1181,70 @@
     "qualified": "com.shop.ledger.InvoiceService.audit",
     "kind": "method",
     "signature": "private void audit(Invoice invoice)",
-    "start_line": 43,
-    "end_line": 44,
+    "start_line": 46,
+    "end_line": 47,
+    "exported": false
+  },
+  {
+    "file": "java/com/shop/ledger/InvoiceService.java",
+    "lang": "java",
+    "package": "com.shop.ledger",
+    "name": "firstCustomer",
+    "qualified": "com.shop.ledger.InvoiceService.firstCustomer",
+    "kind": "method",
+    "signature": "String firstCustomer(Optional\u003cInvoice\u003e found, List\u003cInvoice\u003e invoices, Map\u003cString, Invoice\u003e byId)",
+    "doc": "Values out of generic types: an Optional, a list, a map, a lambda.",
+    "start_line": 50,
+    "end_line": 57,
+    "exported": false
+  },
+  {
+    "file": "java/com/shop/ledger/InvoiceService.java",
+    "lang": "java",
+    "package": "com.shop.ledger",
+    "name": "firstCents",
+    "qualified": "com.shop.ledger.InvoiceService.firstCents",
+    "kind": "method",
+    "signature": "long firstCents(Batch\u003cInvoice\u003e batch)",
+    "start_line": 59,
+    "end_line": 61,
+    "exported": false
+  },
+  {
+    "file": "java/com/shop/ledger/InvoiceService.java",
+    "lang": "java",
+    "package": "com.shop.ledger",
+    "name": "Batch",
+    "qualified": "com.shop.ledger.Batch",
+    "kind": "class",
+    "signature": "class Batch\u003cT\u003e",
+    "doc": "Items of a type its user picks.",
+    "start_line": 65,
+    "end_line": 75,
+    "exported": false
+  },
+  {
+    "file": "java/com/shop/ledger/InvoiceService.java",
+    "lang": "java",
+    "package": "com.shop.ledger",
+    "name": "items",
+    "qualified": "com.shop.ledger.Batch.items",
+    "kind": "method",
+    "signature": "List\u003cT\u003e items()",
+    "start_line": 68,
+    "end_line": 70,
+    "exported": false
+  },
+  {
+    "file": "java/com/shop/ledger/InvoiceService.java",
+    "lang": "java",
+    "package": "com.shop.ledger",
+    "name": "first",
+    "qualified": "com.shop.ledger.Batch.first",
+    "kind": "method",
+    "signature": "T first()",
+    "start_line": 72,
+    "end_line": 74,
     "exported": false
   },
   {

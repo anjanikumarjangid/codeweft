@@ -30,6 +30,7 @@ import (
 // lombokField is an instance field as Lombok sees it.
 type lombokField struct {
 	name, typ, ref string // name, type as written, type reference
+	gen            string // type reference with type arguments
 	line           int
 	final          bool // final and not initialized: a required argument
 	nonNull        bool
@@ -78,7 +79,7 @@ func (jf *javaFile) lombok(n *sitter.Node, name, qual string, members []*sitter.
 					continue
 				}
 				fields = append(fields, lombokField{
-					name: text(field(d, "name"), jf.src), typ: text(t, jf.src), ref: jf.typeRef(t), line: line(d),
+					name: text(field(d, "name"), jf.src), typ: text(t, jf.src), ref: jf.typeRef(t), gen: jf.genericRef(t), line: line(d),
 					final: final, nonNull: nn, initialized: field(d, "value") != nil,
 					getter: fg, setter: fs, with: fw,
 				})
@@ -92,7 +93,7 @@ func (jf *javaFile) lombok(n *sitter.Node, name, qual string, members []*sitter.
 		for _, p := range namedChildren(field(n, "parameters")) {
 			t := field(p, "type")
 			fields = append(fields, lombokField{name: text(field(p, "name"), jf.src), typ: text(t, jf.src),
-				ref: jf.typeRef(t), line: line(p)})
+				ref: jf.typeRef(t), gen: jf.genericRef(t), line: line(p)})
 		}
 	}
 	self := jf.nameRef(name)
@@ -117,7 +118,7 @@ func (jf *javaFile) lombok(n *sitter.Node, name, qual string, members []*sitter.
 			if f.typ == "boolean" {
 				get = "is" + cap
 			}
-			add(get, "method", fmt.Sprintf("public %s %s()", f.typ, get), lombokWhy(f.getter, data, value, "@Getter"), f.line, "0", f.ref)
+			add(get, "method", fmt.Sprintf("public %s %s()", f.typ, get), lombokWhy(f.getter, data, value, "@Getter"), f.line, "0", f.gen)
 		}
 		if (classSetter || f.setter) && !f.final {
 			add("set"+cap, "method", fmt.Sprintf("public void set%s(%s %s)", cap, f.typ, f.name),

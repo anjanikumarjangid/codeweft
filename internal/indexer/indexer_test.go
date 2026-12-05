@@ -81,8 +81,8 @@ func TestReindexReplacesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files != 55 || syms != 274 {
-		t.Fatalf("after re-index: %d files, %d symbols; want 55 and 274", files, syms)
+	if files != 55 || syms != 279 {
+		t.Fatalf("after re-index: %d files, %d symbols; want 55 and 279", files, syms)
 	}
 	hits, err := st.Search("payment", store.SearchOptions{})
 	if err != nil {

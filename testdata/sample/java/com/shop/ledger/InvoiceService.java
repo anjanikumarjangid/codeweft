@@ -1,6 +1,9 @@
 package com.shop.ledger;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /** Works with invoices through their generated members. */
@@ -41,5 +44,32 @@ class InvoiceService {
     }
 
     private void audit(Invoice invoice) {
+    }
+
+    /** Values out of generic types: an Optional, a list, a map, a lambda. */
+    String firstCustomer(Optional<Invoice> found, List<Invoice> invoices, Map<String, Invoice> byId) {
+        invoices.forEach(i -> i.setPaid(true));
+        for (var i : byId.values()) {
+            audit(i);
+        }
+        byId.forEach((id, i) -> i.getCustomer());
+        return found.get().getCustomer().getName() + byId.get("a").getId();
+    }
+
+    long firstCents(Batch<Invoice> batch) {
+        return batch.first().getCents() + batch.items().get(0).getCents();
+    }
+}
+
+/** Items of a type its user picks. */
+class Batch<T> {
+    private final List<T> items = new ArrayList<>();
+
+    List<T> items() {
+        return items;
+    }
+
+    T first() {
+        return items.get(0);
     }
 }
