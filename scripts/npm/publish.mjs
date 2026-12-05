@@ -4,10 +4,18 @@
 // codeweft package that depends on them all, optionally, and runs the
 // one npm installs for the platform.
 //
-//   node scripts/npm/publish.mjs --dist DIR --version 0.8.2 [--skip os-cpu,...] [--dry-run]
+//   node scripts/npm/publish.mjs --dist DIR --version 0.9.0 [--skip os-cpu,...]
+//       [--wait-minutes 30] [--dry-run]
 //
 // DIR holds the release archives (codeweft_<version>_<goos>_<goarch>.tar.gz
 // or .zip). With --dry-run the packages are packed, not published.
+//
+// npm serves a new version some minutes after accepting it: the version is
+// listed before its tarball downloads, one package at a time. codeweft is
+// published only once every platform package can be downloaded, so that
+// `npx codeweft` never resolves a version whose binary is missing, and the
+// script ends once codeweft itself downloads. Waiting longer than
+// --wait-minutes fails, leaving codeweft unpublished; a re-run carries on.
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,12 +30,13 @@ const opt = (name) => {
 const dist = resolve(opt("--dist") ?? "dist");
 const version = (opt("--version") ?? "").replace(/^v/, "");
 const dryRun = args.includes("--dry-run");
+const waitMinutes = Number(opt("--wait-minutes") ?? "30");
 // --skip leaves platforms out, e.g. "win32-x64": their package is neither
 // published nor listed in codeweft's optionalDependencies, so codeweft can
 // be released while npm refuses one platform's package.
 const skip = new Set((opt("--skip") ?? "").split(",").map((s) => s.trim()).filter(Boolean));
-if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
-  console.error("usage: publish.mjs --dist DIR --version X.Y.Z [--skip os-cpu,...] [--dry-run]");
+if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version) || !(waitMinutes > 0)) {
+  console.error("usage: publish.mjs --dist DIR --version X.Y.Z [--skip os-cpu,...] [--wait-minutes N] [--dry-run]");
   process.exit(2);
 }
 
@@ -81,6 +90,44 @@ const publish = (dir) => {
       console.error(`publishing ${name} failed (attempt ${attempt} of 3); trying again in ${10 * attempt} s`);
       execFileSync("sleep", [String(10 * attempt)]);
     }
+  }
+};
+// live reports whether this version of a package is listed by the registry
+// and its tarball downloads, as npm install needs both. Each request skips
+// caches, which answer with what was there before the publish.
+const registry = "https://registry.npmjs.org";
+const live = async (name) => {
+  const fresh = { headers: { "cache-control": "no-cache" } };
+  try {
+    const doc = await fetch(`${registry}/${name.replace("/", "%2F")}?t=${Date.now()}`, fresh);
+    if (!doc.ok) return false;
+    const meta = (await doc.json()).versions?.[version];
+    if (!meta?.dist?.tarball) return false;
+    const tgz = await fetch(meta.dist.tarball, { ...fresh, method: "HEAD" });
+    return tgz.ok;
+  } catch {
+    return false; // a network error: ask again
+  }
+};
+// waitLive waits until every package is live, or fails after --wait-minutes.
+const waitLive = async (names) => {
+  if (dryRun) return;
+  const deadline = Date.now() + waitMinutes * 60_000;
+  let pending = [...names];
+  for (;;) {
+    const states = await Promise.all(pending.map(live));
+    pending = pending.filter((_, i) => !states[i]);
+    if (pending.length === 0) {
+      console.log(`live on npm: ${names.join(", ")}`);
+      return;
+    }
+    if (Date.now() > deadline) {
+      console.error(`not downloadable from npm after ${waitMinutes} minutes: ${pending.join(", ")}`);
+      console.error("re-run the job to carry on: published packages are skipped");
+      process.exit(1);
+    }
+    console.log(`waiting for npm to serve ${pending.join(", ")}`);
+    await new Promise((r) => setTimeout(r, 15_000));
   }
 };
 const base = JSON.parse(readFileSync(join(root, "npm/codeweft/package.json"), "utf8"));
@@ -144,5 +191,9 @@ for (const f of [...Object.values(pkgJSON.bin ?? {}), ...pkgJSON.files]) {
     process.exit(1);
   }
 }
+// Only now: codeweft's optional dependencies must all download, or npm
+// installs it without the binary of the platform it runs on.
+await waitLive(Object.keys(deps));
 publish(main);
+await waitLive(["codeweft"]);
 console.log(`${dryRun ? "packed" : "published"} codeweft ${version} for ${platforms.length} platforms`);
