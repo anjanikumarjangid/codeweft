@@ -33,11 +33,11 @@ func indexSample(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 12 Go (one of them generated), 9 Java, 8 Python, 6 TypeScript, 2
+	// 12 Go (one of them generated), 14 Java, 8 Python, 6 TypeScript, 2
 	// proto and 4 configuration files; test files are kept apart and not
 	// counted.
-	if res.Files != 41 || res.Generated != 1 || res.Skipped != 0 {
-		t.Fatalf("got %d files (%d generated), %d skipped; want 41 (1), 0", res.Files, res.Generated, res.Skipped)
+	if res.Files != 46 || res.Generated != 1 || res.Skipped != 0 {
+		t.Fatalf("got %d files (%d generated), %d skipped; want 46 (1), 0", res.Files, res.Generated, res.Skipped)
 	}
 	return st
 }
@@ -81,8 +81,8 @@ func TestReindexReplacesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files != 41 || syms != 212 {
-		t.Fatalf("after re-index: %d files, %d symbols; want 41 and 212", files, syms)
+	if files != 46 || syms != 228 {
+		t.Fatalf("after re-index: %d files, %d symbols; want 46 and 228", files, syms)
 	}
 	hits, err := st.Search("payment", store.SearchOptions{})
 	if err != nil {
@@ -447,7 +447,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 0 || res.Unchanged != 45 || res.Removed != 0 {
+	if res.Files != 0 || res.Unchanged != 50 || res.Removed != 0 {
 		t.Fatalf("no-op reindex: %+v", res)
 	}
 
@@ -470,7 +470,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 2 || res.Unchanged != 43 || res.Removed != 1 {
+	if res.Files != 2 || res.Unchanged != 48 || res.Removed != 1 {
 		t.Fatalf("reindex after changes: %+v", res)
 	}
 	if syms, _ := st.Lookup("ratelimit.TokenBucket"); len(syms) != 0 {
@@ -524,11 +524,11 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 41 default files + 3 Go, Java and TypeScript test files - 9 files
+	// 46 default files + 3 Go, Java and TypeScript test files - 9 files
 	// under py/ (8 Python files and a .env; the Python test file is under
 	// py/ too).
-	if res.Files != 35 {
-		t.Fatalf("indexed %d files, want 35", res.Files)
+	if res.Files != 40 {
+		t.Fatalf("indexed %d files, want 40", res.Files)
 	}
 	got, err := indexer.StoredOptions(st)
 	if err != nil {
@@ -549,8 +549,8 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 1 || res.Unchanged != 34 || res.Removed != 0 {
-		t.Fatalf("reindex with stored options: %+v; want 1 changed, 34 unchanged, 0 removed", res)
+	if res.Files != 1 || res.Unchanged != 39 || res.Removed != 0 {
+		t.Fatalf("reindex with stored options: %+v; want 1 changed, 39 unchanged, 0 removed", res)
 	}
 }
 
@@ -1057,8 +1057,8 @@ func TestGeneratedCode(t *testing.T) {
 	}
 	defer st2.Close()
 	res, err := indexer.Index("../../testdata/sample", st2, indexer.Options{SkipGenerated: true})
-	if err != nil || res.Files != 40 || res.Skipped != 1 {
-		t.Fatalf("SkipGenerated: %+v %v; want 40 files, 1 skipped", res, err)
+	if err != nil || res.Files != 45 || res.Skipped != 1 {
+		t.Fatalf("SkipGenerated: %+v %v; want 45 files, 1 skipped", res, err)
 	}
 	if syms, _ := st2.Lookup("ratelimit.GeneratedHelper"); len(syms) != 0 {
 		t.Error("generated symbol indexed with SkipGenerated")
@@ -2041,6 +2041,96 @@ func TestMessagingLinks(t *testing.T) {
 	}
 	if len(res.Unmatched) != 0 || len(res.Unreferring) != 0 {
 		t.Errorf("unmatched uses %+v, providers %+v", res.Unmatched, res.Unreferring)
+	}
+}
+
+// TestTableLinks checks the database tables of the fixture's ledger: JPA
+// entities and a MongoDB document, Spring Data repositories with derived,
+// inherited and @Query methods, and the code calling them.
+func TestTableLinks(t *testing.T) {
+	st := indexSample(t)
+	rows, err := st.Contracts(store.ContractTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ends []links.End
+	for _, r := range rows {
+		ends = append(ends, links.End{ContractRow: r})
+	}
+	res := links.Match(ends)
+	var got []string
+	for _, l := range res.Links {
+		got = append(got, fmt.Sprintf("%s <- %s %s (%s, %s)", l.To.Name, l.From.Symbol, l.From.Method, l.From.Detail, l.Confidence))
+	}
+	want := []string{
+		"audit_events <- com.shop.ledger.AuditEventRepository  (Spring Data repository, exact)",
+		"audit_events <- com.shop.ledger.Ledger.record write (through AuditEventRepository.insert, exact)",
+		"order_line <- com.shop.ledger.Ledger.lineItems read (through OrderRecordRepository.lines, exact)",
+		"order_line <- com.shop.ledger.OrderRecordRepository.lines read (native @Query, exact)",
+		"orders <- com.shop.ledger.Ledger.count read (through OrderRecordRepository.count, exact)",
+		"orders <- com.shop.ledger.Ledger.forCustomer read (through OrderRecordRepository.findByCustomerId, exact)",
+		"orders <- com.shop.ledger.Ledger.lineItems read (through OrderRecordRepository.lines, exact)",
+		"orders <- com.shop.ledger.Ledger.paid write (through OrderRecordRepository.markPaid, exact)",
+		"orders <- com.shop.ledger.Ledger.record write (through OrderRecordRepository.save, exact)",
+		"orders <- com.shop.ledger.OrderRecordRepository  (Spring Data repository, exact)",
+		"orders <- com.shop.ledger.OrderRecordRepository.large read (@Query, exact)",
+		"orders <- com.shop.ledger.OrderRecordRepository.lines read (native @Query, exact)",
+		"orders <- com.shop.ledger.OrderRecordRepository.markPaid write (native @Query, exact)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("table links:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	var providers []string
+	for _, r := range rows {
+		if r.Role == store.RoleProvides {
+			providers = append(providers, r.Name+" "+r.Symbol+" ("+r.Detail+")")
+		}
+	}
+	if p := strings.Join(providers, ", "); p != "audit_events com.shop.ledger.AuditEvent (MongoDB collection), "+
+		"order_line com.shop.ledger.OrderLine (JPA entity OrderLine), orders com.shop.ledger.OrderRecord (JPA entity OrderRecord)" {
+		t.Errorf("providers: %s", p)
+	}
+	// The inherited save is an external call now, not a guess by name.
+	syms, _ := st.Lookup("com.shop.ledger.Ledger.record")
+	callees, err := st.Callees(syms[0].ID, true)
+	ext := ""
+	for _, c := range callees {
+		if c.External {
+			ext += c.Qualified + " "
+		}
+	}
+	if err != nil || ext != "org.springframework.data.jpa.repository.JpaRepository.save org.springframework.data.mongodb.repository.MongoRepository.insert " {
+		t.Errorf("callees of Ledger.record: %+v %v", callees, err)
+	}
+}
+
+func TestSQLTables(t *testing.T) {
+	for _, c := range []struct {
+		stmt string
+		jpql bool
+		want string
+	}{
+		{"SELECT o FROM Order o JOIN FETCH o.lines WHERE o.id = :id", true, "Order read"},
+		{"select * from public.orders o left join order_line l on l.order_id = o.id", false, "orders read, order_line read"},
+		{"UPDATE orders SET status = 'PAID' WHERE id = ?1", false, "orders write"},
+		{"DELETE FROM Order o WHERE o.total = 0", true, "Order write"},
+		{"INSERT INTO audit (id) SELECT id FROM orders", false, "audit write, orders read"},
+		{`SELECT "Orders".id FROM "Orders"`, false, "orders read"},
+		{"SELECT x FROM (SELECT 1) t", false, ""},
+	} {
+		var got []string
+		for _, t := range indexer.SQLTables(c.stmt, c.jpql) {
+			got = append(got, t.Name+" "+t.Access)
+		}
+		if g := strings.Join(got, ", "); g != c.want {
+			t.Errorf("SQLTables(%q) = %q, want %q", c.stmt, g, c.want)
+		}
+	}
+	for in, want := range map[string]string{"OrderLine": "order_line", "orders": "orders", "ORDERS": "orders",
+		"tbl_Orders": "tbl_orders", "Order2Item": "order2_item"} {
+		if got := store.PhysicalName(in); got != want {
+			t.Errorf("PhysicalName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

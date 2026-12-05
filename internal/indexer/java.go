@@ -329,6 +329,11 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 
 	jf.res.Contracts = append(jf.res.Contracts, jf.kafkaListener(n, qual)...)
 	jf.res.Contracts = append(jf.res.Contracts, jf.brokerListeners(n, qual)...)
+	if isInterface {
+		jf.res.Contracts = append(jf.res.Contracts, jf.repositoryEntity(n, qual)...)
+	} else {
+		jf.res.Contracts = append(jf.res.Contracts, jf.entityTable(n, name, qual)...)
+	}
 	fields := map[string]string{}
 	// Record components are fields with generated accessor methods.
 	if n.Type() == "record_declaration" {
@@ -400,6 +405,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 			sym.Arity = arity(field(m, "parameters"))
 			jf.res.Contracts = append(jf.res.Contracts, jf.kafkaListener(m, mq)...)
 			jf.res.Contracts = append(jf.res.Contracts, jf.brokerListeners(m, mq)...)
+			jf.res.Contracts = append(jf.res.Contracts, jf.queryTables(m, mq)...)
 			if temporalKind != "" && kind != "constructor" {
 				jf.res.Contracts = append(jf.res.Contracts, jf.temporalMethod(m, temporalKind, temporalPrefix, name, mname, mq)...)
 			}

@@ -146,6 +146,9 @@ func (s *Store) resolveContracts(in []ContractRow) ([]ContractRow, error) {
 			props.resolve(&in[i])
 		}
 	}
+	if in, err = s.resolveTables(in); err != nil {
+		return nil, err
+	}
 	out := []ContractRow{}
 	index := map[string]int{}
 	byName := map[string]int{} // providers by kind and name
