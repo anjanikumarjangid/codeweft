@@ -689,6 +689,9 @@ type GraphEdge struct {
 	External   bool   `json:"external,omitempty"`
 	Repeated   bool   `json:"repeated,omitempty"`
 	Confidence string `json:"confidence"`
+	// Via: the call names this interface or superclass method, which the
+	// callee implements or overrides.
+	Via string `json:"via,omitempty"`
 }
 
 // GraphOutput is the structured result of get_dependency_graph.
@@ -718,7 +721,7 @@ func flatten(root *store.GraphNode, dir string) []GraphEdge {
 	walk = func(n *store.GraphNode, depth int) {
 		for _, c := range n.Children {
 			e := GraphEdge{From: n.Qualified, To: c.Qualified, Depth: depth, Location: c.Location,
-				External: c.External, Repeated: c.Repeated, Confidence: c.Confidence}
+				External: c.External, Repeated: c.Repeated, Confidence: c.Confidence, Via: c.Via}
 			if dir == "callers" {
 				e.From, e.To = c.Qualified, n.Qualified
 			}
@@ -856,6 +859,9 @@ func formatRefs(b *strings.Builder, title string, refs []store.Ref, more int) {
 		if r.Confidence == "name" {
 			note = " (matched by method name)"
 		}
+		if r.Via != "" {
+			note += " (through " + r.Via + ", which it implements or overrides)"
+		}
 		fmt.Fprintf(b, "- %s at %s, called at %s:%d%s\n", r.Qualified, r.Location, r.CallFile, r.CallLine, note)
 	}
 	if more > 0 {
@@ -929,8 +935,14 @@ func formatTests(b *strings.Builder, title string, tests []store.TestRef, more i
 	fmt.Fprintf(b, "\n%s:\n", title)
 	for _, t := range tests {
 		how := "calls it directly"
-		if t.Distance > 1 {
+		switch {
+		case t.Distance > 1:
 			how = fmt.Sprintf("%d calls away, through %s", t.Distance, t.Via)
+		case t.ThroughInterface:
+			how = "calls " + t.Via
+		}
+		if t.ThroughInterface {
+			how += "; through an interface or superclass call, so it may run another implementation"
 		}
 		fmt.Fprintf(b, "- %s at %s (%s)\n", t.Qualified, t.Location, how)
 	}
@@ -1176,6 +1188,9 @@ func formatGraph(root *store.GraphNode, dir string, depth, n int) string {
 			}
 			if c.Confidence == "name" {
 				suffix += " (matched by method name)"
+			}
+			if c.Via != "" {
+				suffix += " (through " + c.Via + ")"
 			}
 			fmt.Fprintf(&b, "%s- %s [%s]%s\n", indent, c.Qualified, loc, suffix)
 			walk(c.Children, indent+"  ")

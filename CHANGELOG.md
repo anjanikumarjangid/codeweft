@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **Calls through interfaces**: the callers of a method, its callers graph and `find_tests` include calls naming an interface or superclass method it implements or overrides (in Go, an interface its method set satisfies), as with a Spring service injected by its interface. They are marked as such, and tests reached only that way are listed after the others.
+
 ## [0.8.2] - 2026-11-20
 
 ### Fixed

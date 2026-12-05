@@ -185,6 +185,10 @@ type Ref struct {
 	External   bool   `json:"external,omitempty"`
 	Confidence string `json:"confidence"`
 	Repo       string `json:"repo,omitempty"` // in a workspace, the repository of the symbol
+	// Via, on a caller, is the interface or superclass method the call
+	// names: the caller calls it, and the symbol implements or overrides it,
+	// as when a Spring service is injected by its interface.
+	Via string `json:"via,omitempty"`
 }
 
 // Callees returns what the symbol calls, internal first.
@@ -202,12 +206,104 @@ func (s *Store) Callees(id int64, includeExternal bool) ([]Ref, error) {
 	return s.refs(q, id)
 }
 
-// Callers returns the symbols that call the given symbol.
+// Callers returns the symbols that call the given symbol, and, for a
+// method, those calling an interface or superclass method it implements or
+// overrides: a call through an injected interface reaches the
+// implementation at run time, though the code names only the interface.
+// Those come after the direct callers, with Via set.
 func (s *Store) Callers(id int64) ([]Ref, error) {
-	return s.refs(`SELECT fr.id, fr.qualified, fr.kind, ff.path || ':' || fr.start_line,
+	const q = `SELECT fr.id, fr.qualified, fr.kind, ff.path || ':' || fr.start_line,
 		e.line, ff.path, 0, e.confidence
 		FROM edges e JOIN symbols fr ON fr.id = e.from_id JOIN files ff ON ff.id = fr.file_id
-		WHERE e.to_id = ? ORDER BY ff.path, e.line, e.id`, id)
+		WHERE e.to_id = ? ORDER BY ff.path, e.line, e.id`
+	out, err := s.refs(q, id)
+	if err != nil {
+		return nil, err
+	}
+	supers, err := s.supersOf(id)
+	if err != nil {
+		return nil, err
+	}
+	// The method itself is no caller through its supers: its own
+	// super.save() call reaches the parent's code, not itself again.
+	self := map[int64]bool{id: true}
+	seen := map[string]bool{}
+	for _, r := range out {
+		seen[r.Qualified] = true
+	}
+	for _, sup := range supers {
+		var name string
+		if err := s.db.QueryRow(`SELECT qualified FROM symbols WHERE id = ?`, sup).Scan(&name); err != nil {
+			return nil, err
+		}
+		refs, err := s.refs(q, sup)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range refs {
+			if !seen[r.Qualified] && !self[r.ID] {
+				seen[r.Qualified] = true
+				r.Via = name
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// maxBridge bounds how many levels of interfaces and superclasses are
+// followed from a method.
+const maxBridge = 5
+
+// supersOf returns the methods that method id implements or overrides, up
+// to maxBridge levels up, nearest first; none for anything but a method.
+func (s *Store) supersOf(id int64) ([]int64, error) {
+	seen := map[int64]bool{id: true}
+	var out []int64
+	level := []int64{id}
+	for i := 0; i < maxBridge && len(level) > 0; i++ {
+		ups, err := s.superMethods(level)
+		if err != nil {
+			return nil, err
+		}
+		var next []int64
+		for _, m := range level {
+			for _, up := range ups[m] {
+				if !seen[up] {
+					seen[up] = true
+					out = append(out, up)
+					next = append(next, up)
+				}
+			}
+		}
+		level = next
+	}
+	return out, nil
+}
+
+// superMethods maps each method among ids to the methods of the same name,
+// and the same number of parameters where both are known, declared on the
+// types its type directly implements or extends (Go embedding aside).
+func (s *Store) superMethods(ids []int64) (map[int64][]int64, error) {
+	out := map[int64][]int64{}
+	err := s.inChunks(ids, `SELECT m.id, sm.id FROM symbols m
+		JOIN symbols t ON t.qualified = substr(m.qualified, 1, length(m.qualified) - length(m.name) - 1)
+		JOIN type_edges e ON e.sub_id = t.id AND e.super_id IS NOT NULL AND e.how != 'embeds'
+		JOIN symbols st ON st.id = e.super_id
+		JOIN symbols sm ON sm.qualified = st.qualified || '.' || m.name
+		WHERE m.id IN (%s) AND m.kind IN ('method', 'interface method')
+			AND t.kind NOT IN ('func', 'method', 'interface method', 'constructor')
+			AND sm.kind IN ('method', 'interface method')
+			AND (m.arity = '' OR sm.arity = '' OR m.arity = sm.arity)
+		ORDER BY m.id, sm.id`, func(rows *sql.Rows) error {
+		var m, sm int64
+		if err := rows.Scan(&m, &sm); err != nil {
+			return err
+		}
+		out[m] = append(out[m], sm)
+		return nil
+	})
+	return out, err
 }
 
 // ExternalCallers returns internal symbols that call an external reference,
