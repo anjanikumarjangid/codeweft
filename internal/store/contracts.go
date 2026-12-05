@@ -158,6 +158,12 @@ func (s *Store) resolveContracts(in []ContractRow) ([]ContractRow, error) {
 			c.Service = serviceName(props, path.Dir(c.File))
 			continue
 		}
+		if c.Kind == ContractTable && strings.HasPrefix(c.Name, SQLQuery) {
+			// A query with constants of other classes: read for its tables
+			// below. Exact when every constant is known.
+			c.Name, c.Exact = s.expandJavaKnown(c.Name, props, consts)
+			continue
+		}
 		if !strings.Contains(c.Name+c.Detail, "${java.const|") {
 			continue
 		}
@@ -187,6 +193,7 @@ func (s *Store) resolveContracts(in []ContractRow) ([]ContractRow, error) {
 		}
 		in = known
 	}
+	in = queryTables(in)
 	if in, err = s.resolveTables(in); err != nil {
 		return nil, err
 	}

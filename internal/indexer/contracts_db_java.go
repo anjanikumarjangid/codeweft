@@ -1,7 +1,6 @@
 package indexer
 
 import (
-	"regexp"
 	"strings"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -43,6 +42,9 @@ func (jf *javaFile) entityTable(n *sitter.Node, name, qual string) []store.Contr
 		if coll == "" {
 			coll = jf.annotationArg(a, "value")
 		}
+		if v := jf.annotationValue(a, "value"); coll == "" && v != nil && jf.writtenOut(v) {
+			coll = jf.template(v) // @Document("orders")
+		}
 		if coll == "" && jf.annotationValue(a, "value") == nil {
 			coll = strings.ToLower(name[:1]) + name[1:]
 		}
@@ -67,7 +69,10 @@ func (jf *javaFile) entityTable(n *sitter.Node, name, qual string) []store.Contr
 	if hasTable {
 		tbl = jf.annotationArg(table, "name")
 		if tbl == "" {
-			tbl = jf.annotationArg(table, "value") // Spring Data JDBC: @Table("orders")
+			tbl = jf.annotationArg(table, "value")
+		}
+		if v := jf.annotationValue(table, "value"); tbl == "" && v != nil && jf.writtenOut(v) {
+			tbl = jf.template(v) // Spring Data JDBC: @Table("orders")
 		}
 	}
 	if tbl == "" {
@@ -83,7 +88,13 @@ func (jf *javaFile) entityTable(n *sitter.Node, name, qual string) []store.Contr
 
 // repositoryEntity returns, for a Spring Data repository interface, the use
 // of its entity's table: resolved to the table once the entity is indexed.
+// An interface extending a generic interface of the repository with an
+// entity (OrderRepository extends BaseRepository<Order>) is a repository
+// if that interface is a repository base: one extending a Spring Data
+// repository with a type variable for the entity, directly or through
+// other bases. That is decided once everything is indexed.
 func (jf *javaFile) repositoryEntity(n *sitter.Node, qual string) []store.Contract {
+	var via []store.Contract
 	for _, c := range namedChildren(n) {
 		if c.Type() != "extends_interfaces" {
 			continue
@@ -98,21 +109,32 @@ func (jf *javaFile) repositoryEntity(n *sitter.Node, qual string) []store.Contra
 					continue
 				}
 				base := text(kids[0], jf.src)
-				if !springRepositories[base[strings.LastIndex(base, ".")+1:]] {
-					continue
-				}
 				args := namedChildren(kids[len(kids)-1])
 				if len(args) == 0 {
 					continue
 				}
-				if ref := jf.typeRef(args[0]); ref != "" {
+				ref := jf.typeRef(args[0])
+				if _, isVar := jf.classVars[text(args[0], jf.src)]; isVar {
+					ref = "" // a type variable: this is a base
+				}
+				switch {
+				case springRepositories[base[strings.LastIndex(base, ".")+1:]] && ref != "":
 					return []store.Contract{{Kind: store.ContractTable, Role: store.RoleUses, Name: store.EntityRef + ref,
 						Symbol: qual, Line: line(n), Detail: store.RepositoryDetail, Exact: true}}
+				case springRepositories[base[strings.LastIndex(base, ".")+1:]]:
+					return []store.Contract{{Kind: store.ContractTable, Role: store.RoleUses, Name: store.RepositoryBase,
+						Symbol: qual, Line: line(n), Detail: store.RepositoryBaseDetail, Exact: true}}
+				case ref != "":
+					via = append(via, store.Contract{Kind: store.ContractTable, Role: store.RoleUses, Name: store.EntityRef + ref,
+						Symbol: qual, Line: line(n), Detail: store.RepositoryViaDetail, Exact: true, Target: jf.typeRef(kids[0])})
+				default:
+					via = append(via, store.Contract{Kind: store.ContractTable, Role: store.RoleUses, Name: store.RepositoryBase,
+						Symbol: qual, Line: line(n), Detail: store.RepositoryViaDetail, Exact: true, Target: jf.typeRef(kids[0])})
 				}
 			}
 		}
 	}
-	return nil
+	return via
 }
 
 // queryTables returns the tables an @Query method reads or writes: by
@@ -128,8 +150,8 @@ func (jf *javaFile) queryTables(m *sitter.Node, mq string) []store.Contract {
 	}
 	query := jf.template(v)
 	// "*" marks what template could not evaluate, but SQL has its own
-	// (SELECT l.*): a plain literal is known in full.
-	exact := v.Type() == "string_literal" || !strings.Contains(query, "*")
+	// (SELECT l.*): what is written out in full is known.
+	exact := jf.writtenOut(v)
 	native := jf.annotationArg(a, "nativeQuery") == "true"
 	if !native {
 		if nv := jf.annotationValue(a, "nativeQuery"); nv != nil && text(nv, jf.src) == "true" {
@@ -139,6 +161,12 @@ func (jf *javaFile) queryTables(m *sitter.Node, mq string) []store.Contract {
 	detail := "@Query"
 	if native {
 		detail = "native @Query"
+	}
+	if strings.Contains(query, "${java.const|") {
+		// A constant of another class: its tables are read once it is known
+		// (store.resolveContracts).
+		return []store.Contract{{Kind: store.ContractTable, Role: store.RoleUses, Name: store.SQLQueryName(query, !native),
+			Symbol: mq, Line: line(m), Detail: detail, Exact: exact}}
 	}
 	var out []store.Contract
 	for _, t := range SQLTables(query, !native) {
@@ -152,54 +180,28 @@ func (jf *javaFile) queryTables(m *sitter.Node, mq string) []store.Contract {
 	return out
 }
 
-// SQLTable is a table a statement reads or writes.
-type SQLTable struct {
-	Name   string
-	Access string // store.AccessRead or store.AccessWrite
-}
+// SQLTable is a table a statement reads or writes (see store.SQLTables).
+type SQLTable = store.SQLTable
 
-var (
-	sqlTableRef = regexp.MustCompile(`(?i)\b(FROM|JOIN|UPDATE|INTO)\s+([A-Za-z_"` + "`" + `\[][\w$."` + "`" + `\]]*)`)
-	sqlWrite    = regexp.MustCompile(`(?i)^\s*(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT)\b`)
-	sqlKeywords = map[string]bool{"select": true, "fetch": true, "lateral": true, "unnest": true, "only": true,
-		"left": true, "right": true, "inner": true, "outer": true, "cross": true, "full": true, "natural": true,
-		"dual": true, "values": true, "set": true, "where": true}
-)
+// SQLTables lists the tables a SQL or JPQL statement reads or writes.
+func SQLTables(stmt string, jpql bool) []SQLTable { return store.SQLTables(stmt, jpql) }
 
-// SQLTables lists the tables a SQL or JPQL statement names after FROM, JOIN,
-// UPDATE and INTO, in order, once each. The table an INSERT, UPDATE or
-// DELETE changes is written; the others are read. In JPQL (entity names),
-// a join along an association (JOIN o.items) names no entity and is
-// skipped; in SQL, a schema prefix is dropped and names are lower-cased.
-func SQLTables(stmt string, jpql bool) []SQLTable {
-	write := sqlWrite.MatchString(stmt)
-	var out []SQLTable
-	seen := map[string]int{}
-	for _, m := range sqlTableRef.FindAllStringSubmatch(stmt, -1) {
-		kw, name := strings.ToUpper(m[1]), strings.Trim(m[2], "\"`[]")
-		if name == "" || sqlKeywords[strings.ToLower(name)] || strings.HasPrefix(name, ":") || strings.HasPrefix(name, "?") {
-			continue
-		}
-		if jpql {
-			if strings.Contains(name, ".") {
-				continue // a path along an association
-			}
-		} else {
-			name = strings.Trim(name[strings.LastIndex(name, ".")+1:], "\"`[]")
-			name = strings.ToLower(name)
-		}
-		access := store.AccessRead
-		if write && (kw == "UPDATE" || kw == "INTO" || (kw == "FROM" && len(out) == 0 && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(stmt)), "DELETE"))) {
-			access = store.AccessWrite
-		}
-		if i, ok := seen[name]; ok {
-			if access == store.AccessWrite {
-				out[i].Access = access
-			}
-			continue
-		}
-		seen[name] = len(out)
-		out = append(out, SQLTable{Name: name, Access: access})
+// writtenOut reports whether a string expression is known in full: string
+// literals and text blocks, the file's constants, and concatenations of
+// them.
+func (jf *javaFile) writtenOut(n *sitter.Node) bool {
+	switch n.Type() {
+	case "string_literal", "text_block":
+		return true
+	case "parenthesized_expression":
+		kids := namedChildren(n)
+		return len(kids) == 1 && jf.writtenOut(kids[0])
+	case "binary_expression":
+		l, r := field(n, "left"), field(n, "right")
+		return l != nil && r != nil && jf.writtenOut(l) && jf.writtenOut(r)
+	case "identifier":
+		v, ok := jf.consts[text(n, jf.src)]
+		return ok && !strings.Contains(v, "${") // a property placeholder or another class's constant
 	}
-	return out
+	return false
 }

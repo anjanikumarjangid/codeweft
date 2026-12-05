@@ -274,13 +274,13 @@ func (jf *javaFile) supertypes(n *sitter.Node, qual string) {
 		for _, c := range namedChildren(list) {
 			if c.Type() == "type_list" {
 				for _, t := range namedChildren(c) {
-					if ref := jf.typeRef(t); ref != "" {
+					if ref := jf.genericRef(t); ref != "" { // with type arguments: see genericRef
 						jf.res.Supertypes = append(jf.res.Supertypes, store.Supertype{Owner: qual, Kind: kind, TypeRef: ref})
 					}
 				}
 				continue
 			}
-			if ref := jf.typeRef(c); ref != "" { // superclass: a single type
+			if ref := jf.genericRef(c); ref != "" { // superclass: a single type
 				jf.res.Supertypes = append(jf.res.Supertypes, store.Supertype{Owner: qual, Kind: kind, TypeRef: ref})
 			}
 		}
@@ -366,6 +366,7 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 			jf.res.Symbols[len(jf.res.Symbols)-1].Arity = "0"
 		}
 	}
+	jf.lombokLog(n, qual, fields)
 	members := namedChildren(body)
 	for _, m := range members {
 		if m.Type() == "enum_body_declarations" {
@@ -849,7 +850,9 @@ func (jf *javaFile) stringConsts(m *sitter.Node) {
 	for _, d := range namedChildren(m) {
 		if d.Type() == "variable_declarator" {
 			if v := field(d, "value"); v != nil {
-				if s := jf.template(v); !strings.Contains(s, "*") {
+				// "*" marks an unknown part, but SQL has its own (SELECT *):
+				// a value written out in full is known whatever it holds.
+				if s := jf.template(v); !strings.Contains(s, "*") || jf.writtenOut(v) {
 					name := text(field(d, "name"), jf.src)
 					jf.consts[name] = s
 					// Stored, so that other files' references to it

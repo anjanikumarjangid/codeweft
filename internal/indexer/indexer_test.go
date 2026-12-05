@@ -36,8 +36,8 @@ func indexSample(t *testing.T) *store.Store {
 	// 12 Go (one of them generated), 21 Java, 8 Python, 6 TypeScript, 2
 	// proto and 6 configuration files; test files are kept apart and not
 	// counted.
-	if res.Files != 55 || res.Generated != 1 || res.Skipped != 0 {
-		t.Fatalf("got %d files (%d generated), %d skipped; want 55 (1), 0", res.Files, res.Generated, res.Skipped)
+	if res.Files != 64 || res.Generated != 1 || res.Skipped != 0 {
+		t.Fatalf("got %d files (%d generated), %d skipped; want 64 (1), 0", res.Files, res.Generated, res.Skipped)
 	}
 	return st
 }
@@ -81,8 +81,8 @@ func TestReindexReplacesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files != 55 || syms != 279 {
-		t.Fatalf("after re-index: %d files, %d symbols; want 55 and 279", files, syms)
+	if files != 64 || syms != 314 {
+		t.Fatalf("after re-index: %d files, %d symbols; want 64 and 314", files, syms)
 	}
 	hits, err := st.Search("payment", store.SearchOptions{})
 	if err != nil {
@@ -447,7 +447,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 0 || res.Unchanged != 59 || res.Removed != 0 {
+	if res.Files != 0 || res.Unchanged != 68 || res.Removed != 0 {
 		t.Fatalf("no-op reindex: %+v", res)
 	}
 
@@ -470,7 +470,7 @@ func TestReindexIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 2 || res.Unchanged != 57 || res.Removed != 1 {
+	if res.Files != 2 || res.Unchanged != 66 || res.Removed != 1 {
 		t.Fatalf("reindex after changes: %+v", res)
 	}
 	if syms, _ := st.Lookup("ratelimit.TokenBucket"); len(syms) != 0 {
@@ -524,11 +524,11 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 55 default files + 3 Go, Java and TypeScript test files - 9 files
+	// 64 default files + 3 Go, Java and TypeScript test files - 9 files
 	// under py/ (8 Python files and a .env; the Python test file is under
 	// py/ too).
-	if res.Files != 49 {
-		t.Fatalf("indexed %d files, want 49", res.Files)
+	if res.Files != 58 {
+		t.Fatalf("indexed %d files, want 58", res.Files)
 	}
 	got, err := indexer.StoredOptions(st)
 	if err != nil {
@@ -549,8 +549,8 @@ func TestStoredOptionsKeepFileSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Files != 1 || res.Unchanged != 48 || res.Removed != 0 {
-		t.Fatalf("reindex with stored options: %+v; want 1 changed, 48 unchanged, 0 removed", res)
+	if res.Files != 1 || res.Unchanged != 57 || res.Removed != 0 {
+		t.Fatalf("reindex with stored options: %+v; want 1 changed, 57 unchanged, 0 removed", res)
 	}
 }
 
@@ -1061,8 +1061,8 @@ func TestGeneratedCode(t *testing.T) {
 	}
 	defer st2.Close()
 	res, err := indexer.Index("../../testdata/sample", st2, indexer.Options{SkipGenerated: true})
-	if err != nil || res.Files != 54 || res.Skipped != 1 {
-		t.Fatalf("SkipGenerated: %+v %v; want 54 files, 1 skipped", res, err)
+	if err != nil || res.Files != 63 || res.Skipped != 1 {
+		t.Fatalf("SkipGenerated: %+v %v; want 63 files, 1 skipped", res, err)
 	}
 	if syms, _ := st2.Lookup("ratelimit.GeneratedHelper"); len(syms) != 0 {
 		t.Error("generated symbol indexed with SkipGenerated")
@@ -2086,6 +2086,15 @@ func TestTableLinks(t *testing.T) {
 		"orders <- com.shop.ledger.OrderRecordRepository.large read (@Query, exact)",
 		"orders <- com.shop.ledger.OrderRecordRepository.lines read (native @Query, exact)",
 		"orders <- com.shop.ledger.OrderRecordRepository.markPaid write (native @Query, exact)",
+		// @Document("receipts"): the collection named without a key.
+		"receipts <- com.shop.ledger.ReceiptRepository  (Spring Data repository, exact)",
+		"receipts <- com.shop.ledger.RefundService.refund write (through ReceiptRepository.save, exact)",
+		// A repository through the ledger's own generic base, and a query held
+		// in a constant of another class, with a parameter named :from.
+		"refunds <- com.shop.ledger.RefundRepository  (Spring Data repository, exact)",
+		"refunds <- com.shop.ledger.RefundRepository.recent read (native @Query, exact)",
+		"refunds <- com.shop.ledger.RefundService.recent read (through RefundRepository.recent, exact)",
+		"refunds <- com.shop.ledger.RefundService.refund write (through RefundRepository.save, exact)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("table links:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -2097,7 +2106,8 @@ func TestTableLinks(t *testing.T) {
 		}
 	}
 	if p := strings.Join(providers, ", "); p != "audit_events com.shop.ledger.AuditEvent (MongoDB collection), "+
-		"order_line com.shop.ledger.OrderLine (JPA entity OrderLine), orders com.shop.ledger.OrderRecord (JPA entity OrderRecord)" {
+		"order_line com.shop.ledger.OrderLine (JPA entity OrderLine), orders com.shop.ledger.OrderRecord (JPA entity OrderRecord), "+
+		"receipts com.shop.ledger.Receipt (MongoDB collection), refunds com.shop.ledger.Refund (JPA entity Refund)" {
 		t.Errorf("providers: %s", p)
 	}
 	// The inherited save is an external call now, not a guess by name.
@@ -2109,7 +2119,7 @@ func TestTableLinks(t *testing.T) {
 			ext += c.Qualified + " "
 		}
 	}
-	if err != nil || ext != "org.springframework.data.jpa.repository.JpaRepository.save org.springframework.data.mongodb.repository.MongoRepository.insert " {
+	if err != nil || ext != "org.springframework.data.repository.CrudRepository.save org.springframework.data.mongodb.repository.MongoRepository.insert " {
 		t.Errorf("callees of Ledger.record: %+v %v", callees, err)
 	}
 }
@@ -2127,6 +2137,9 @@ func TestSQLTables(t *testing.T) {
 		{"INSERT INTO audit (id) SELECT id FROM orders", false, "audit write, orders read"},
 		{`SELECT "Orders".id FROM "Orders"`, false, "orders read"},
 		{"SELECT x FROM (SELECT 1) t", false, ""},
+		{"SELECT * FROM orders WHERE created BETWEEN :from AND :to", false, "orders read"},
+		{"SELECT COUNT(*) FROM (SELECT a FROM x_owner UNION SELECT a FROM y_owner) t", false, "x_owner read, y_owner read"},
+		{"DELETE FROM orders WHERE id IN (SELECT order_id FROM refunds)", false, "orders write, refunds read"},
 	} {
 		var got []string
 		for _, t := range indexer.SQLTables(c.stmt, c.jpql) {

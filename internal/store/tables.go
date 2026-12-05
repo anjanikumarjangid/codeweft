@@ -32,6 +32,64 @@ const (
 // entity's table.
 const RepositoryDetail = "Spring Data repository"
 
+// Rows the parser writes for repositories extending a base of their own,
+// settled in resolveTables and never shown: RepositoryBase names a
+// repository base (interface Base<T> extends JpaRepository<T, Long>);
+// RepositoryViaDetail marks an interface extending another generic
+// interface (Target), which is a repository of its entity (Name) if Target
+// is a base, or itself a base if Name is RepositoryBase.
+const (
+	RepositoryBase       = "repository-base"
+	RepositoryBaseDetail = "Spring Data repository base"
+	RepositoryViaDetail  = "Spring Data repository through a base"
+)
+
+// repositoryBases settles the rows of repositories extending a base of
+// their own: a repository through a base becomes a repository, and every
+// row about bases is dropped.
+func (s *Store) repositoryBases(in []ContractRow) []ContractRow {
+	bases := map[string]bool{}
+	var via []int
+	for i, c := range in {
+		switch {
+		case c.Kind == ContractTable && c.Detail == RepositoryBaseDetail:
+			bases[c.Symbol] = true
+		case c.Kind == ContractTable && c.Detail == RepositoryViaDetail:
+			via = append(via, i)
+		}
+	}
+	if len(via) == 0 && len(bases) == 0 {
+		return in
+	}
+	targets := map[int]string{}
+	for _, i := range via {
+		if t, ok := s.typeByRef(in[i].Target); ok {
+			targets[i] = t
+		}
+	}
+	// Bases of bases: until nothing changes.
+	for changed := true; changed; {
+		changed = false
+		for _, i := range via {
+			if in[i].Name == RepositoryBase && bases[targets[i]] && !bases[in[i].Symbol] {
+				bases[in[i].Symbol], changed = true, true
+			}
+		}
+	}
+	out := in[:0:0]
+	for i, c := range in {
+		if c.Kind != ContractTable || (c.Detail != RepositoryBaseDetail && c.Detail != RepositoryViaDetail) {
+			out = append(out, c)
+			continue
+		}
+		if c.Detail == RepositoryViaDetail && c.Name != RepositoryBase && bases[targets[i]] {
+			c.Detail, c.Target = RepositoryDetail, ""
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // PhysicalName is the table name Spring Boot gives a JPA name by default
 // (CamelCaseToUnderscoresNamingStrategy): an underscore before each upper-
 // case letter that follows a lower-case letter or digit, all lower-cased.
@@ -48,20 +106,54 @@ func PhysicalName(s string) string {
 	return b.String()
 }
 
+var (
+	writeWords = []string{"save", "delete", "remove", "insert", "update", "persist", "merge", "flush", "upsert"}
+	readWords  = []string{"find", "get", "read", "query", "search", "stream", "count", "exists", "list", "load", "fetch",
+		"select", "lookup"}
+)
+
 // accessByName guesses whether a repository method reads or writes from its
-// name, following Spring Data's conventions (findBy..., save, deleteBy...).
+// name, following Spring Data's conventions (findBy..., save, deleteBy...):
+// by its first word, else by the first word of its name that tells
+// (criteriaSearch reads, bulkUpdate writes).
 func accessByName(m string) string {
-	for _, p := range []string{"save", "delete", "remove", "insert", "update", "persist", "merge", "flush", "upsert"} {
+	for _, p := range writeWords {
 		if strings.HasPrefix(m, p) {
 			return AccessWrite
 		}
 	}
-	for _, p := range []string{"find", "get", "read", "query", "search", "stream", "count", "exists", "list", "load"} {
+	for _, p := range readWords {
 		if strings.HasPrefix(m, p) {
 			return AccessRead
 		}
 	}
+	for _, w := range camelWords(m)[1:] {
+		w = strings.ToLower(w)
+		for _, p := range writeWords {
+			if w == p {
+				return AccessWrite
+			}
+		}
+		for _, p := range readWords {
+			if w == p {
+				return AccessRead
+			}
+		}
+	}
 	return ""
+}
+
+// camelWords splits a camelCase name into its words.
+func camelWords(s string) []string {
+	var out []string
+	start := 0
+	for i, r := range s {
+		if i > 0 && unicode.IsUpper(r) {
+			out = append(out, s[start:i])
+			start = i
+		}
+	}
+	return append(out, s[start:])
 }
 
 // resolveTables names the tables of table uses (an entity class, a JPQL
@@ -88,6 +180,7 @@ func (s *Store) resolveTables(in []ContractRow) ([]ContractRow, error) {
 	if !any {
 		return in, nil
 	}
+	in = s.repositoryBases(in)
 	out := make([]ContractRow, 0, len(in))
 	queries := map[string][]ContractRow{} // @Query uses by method
 	var repos []ContractRow
