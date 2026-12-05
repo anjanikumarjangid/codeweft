@@ -120,6 +120,24 @@ func TestGetSymbol(t *testing.T) {
 	}
 }
 
+// TestTableLinksTool: get_service_links shows each table with the class
+// mapped to it, and what reads or writes it.
+func TestTableLinksTool(t *testing.T) {
+	cs := connect(t)
+	out := callText(t, cs, "get_service_links", map[string]any{"kind": "table"})
+	for _, want := range []string{
+		"orders (table, JPA entity OrderRecord), provided by com.shop.ledger.OrderRecord at java/com/shop/ledger/OrderRecord.java:",
+		"<- com.shop.ledger.Ledger.record at java/com/shop/ledger/Ledger.java:16 (write orders, through OrderRecordRepository.save)",
+		"<- com.shop.ledger.OrderRecordRepository.markPaid at java/com/shop/ledger/OrderRecordRepository.java:",
+		"audit_events (table, MongoDB collection)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get_service_links missing %q:\n%s", want, out)
+		}
+	}
+	t.Log(out)
+}
+
 // TestCallersThroughInterface: an implementation's callers include those
 // calling it through the interface it implements, said as such.
 func TestCallersThroughInterface(t *testing.T) {
@@ -225,7 +243,7 @@ func TestOverviewAndAPIs(t *testing.T) {
 	cs := connect(t)
 	o := callText(t, cs, "get_architecture_overview", map[string]any{})
 	for _, want := range []string{
-		"Languages: go (12 files), java (9 files), python (8 files), typescript (6 files), proto (2 files)",
+		"Languages: java (14 files), go (12 files), python (8 files), typescript (6 files), proto (2 files)",
 		"HTTP frameworks:",
 		"- checkout/cmd/server/main.main at checkout/cmd/server/main.go:11",
 		"- payments [go, 1 file(s), 28 symbols] - Package payments processes customer payments.",

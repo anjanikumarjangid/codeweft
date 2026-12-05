@@ -37,6 +37,13 @@ fulfillment.ReturnOrder -> go.temporal.io/sdk/workflow.ExecuteActivity [external
 com.shop.billing.Billing.charge -> com.shop.billing.Billing.validate [exact] line 10
 com.shop.billing.Billing.charge -> com.shop.billing.Billing.charge [exact] line 15
 com.shop.billing.Billing.charge -> java.util.Objects.requireNonNull [external] line 9
+com.shop.ledger.Ledger.record -> com.shop.ledger.AuditEvent [exact] line 17
+com.shop.ledger.Ledger.record -> org.springframework.data.jpa.repository.JpaRepository.save [external] line 16
+com.shop.ledger.Ledger.record -> org.springframework.data.mongodb.repository.MongoRepository.insert [external] line 17
+com.shop.ledger.Ledger.forCustomer -> com.shop.ledger.OrderRecordRepository.findByCustomerId [exact] line 21
+com.shop.ledger.Ledger.paid -> com.shop.ledger.OrderRecordRepository.markPaid [exact] line 25
+com.shop.ledger.Ledger.count -> org.springframework.data.jpa.repository.JpaRepository.count [external] line 29
+com.shop.ledger.Ledger.lineItems -> com.shop.ledger.OrderRecordRepository.lines [exact] line 33
 com.shop.orders.BillingWorkflowImpl.bill -> com.shop.orders.BillingActivities.chargeCard [exact] line 38
 com.shop.orders.BillingWorkflowImpl.bill -> io.temporal.workflow.Workflow.newUntypedChildWorkflowStub [external] line 39
 com.shop.orders.BillingStarter.start -> com.shop.orders.BillingWorkflow.bill [exact] line 55
