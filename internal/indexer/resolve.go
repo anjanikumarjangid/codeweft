@@ -604,6 +604,9 @@ func (r resolver) call(c store.RawCall) (int64, string, string) {
 			if id, q, conf := r.exact(t + "." + c.C); id != 0 {
 				return id, q, conf
 			}
+			if r.lang == "java" && t != "" {
+				return r.onType(t, c.C, c.Args)
+			}
 		}
 		return r.byMethodName(c.C)
 
@@ -723,17 +726,43 @@ func (r resolver) javaExprCall(c store.RawCall) (int64, string, string) {
 	case external:
 		return 0, t + "." + c.B, "external"
 	}
-	if id, q := r.method(t, c.B, c.Args); id != 0 {
+	return r.onType(t, c.B, c.Args)
+}
+
+// onType resolves a call of method m on a value of repository type t: a
+// method declared on t or inherited from a repository supertype, else one
+// declared on a supertype outside the repository (JpaRepository.save on a
+// Spring Data repository interface), or on Object; only then by name.
+func (r resolver) onType(t, m string, args int) (int64, string, string) {
+	if id, q := r.method(t, m, args); id != 0 {
 		return id, q, "exact"
 	}
-	// Declared on a supertype outside the repository, or on Object.
+	if ext := r.outsideSuper(t, map[string]bool{}); ext != "" {
+		return 0, ext + "." + m, "external"
+	}
+	if _, ok := objectMethods[m]; ok {
+		return 0, "java.lang.Object." + m, "external"
+	}
+	return r.byMethodName(m)
+}
+
+// outsideSuper returns the first supertype outside the repository that t
+// extends or implements, directly or through repository supertypes,
+// searched depth first in declaration order.
+func (r resolver) outsideSuper(t string, seen map[string]bool) string {
+	if seen[t] {
+		return ""
+	}
+	seen[t] = true
 	for _, s := range r.supers[t] {
 		if s.external {
-			return 0, s.q + "." + c.B, "external"
+			return s.q
 		}
 	}
-	if _, ok := objectMethods[c.B]; ok {
-		return 0, "java.lang.Object." + c.B, "external"
+	for _, s := range r.supers[t] {
+		if ext := r.outsideSuper(s.q, seen); ext != "" {
+			return ext
+		}
 	}
-	return r.byMethodName(c.B)
+	return ""
 }
