@@ -121,9 +121,10 @@ type resolver struct {
 }
 
 type superType struct {
-	q        string // qualified name
-	kind     string // store.SuperExtends or store.SuperImplements
-	external bool   // declared outside the repository
+	q        string   // qualified name
+	kind     string   // store.SuperExtends or store.SuperImplements
+	external bool     // declared outside the repository
+	args     []string // Java type arguments, as type references (Base<Order>)
 }
 
 func (r resolver) declaredSupers(sts []store.Supertype) map[string][]superType {
@@ -133,7 +134,8 @@ func (r resolver) declaredSupers(sts []store.Supertype) map[string][]superType {
 			continue
 		}
 		if q, external := r.typeRef(st.TypeRef); q != "" {
-			out[st.Owner] = append(out[st.Owner], superType{q: q, kind: st.Kind, external: external})
+			_, args := splitGeneric(st.TypeRef)
+			out[st.Owner] = append(out[st.Owner], superType{q: q, kind: st.Kind, external: external, args: args})
 		}
 	}
 	return out
@@ -405,6 +407,11 @@ func (r resolver) byMethodName(name string) (int64, string, string) {
 			return 0, "", ""
 		}
 	}
+	if owner := q[:max(strings.LastIndexByte(q, '.'), 0)]; r.lang == "java" && strings.HasSuffix(owner, "Builder") {
+		// A builder's methods are named after fields (id, name, status):
+		// a call on a builder of unknown type is likely another builder's.
+		return 0, "", ""
+	}
 	return r.in.Symbols[q], q, "name"
 }
 
@@ -527,13 +534,20 @@ func langOf(path string) string {
 // callIn resolves a call site found in the file at path.
 func (r resolver) callIn(c store.RawCall, path string) (int64, string, string) {
 	r.lang = langOf(path)
-	if c.Form == store.CallExpr {
-		if r.lang != "go" { // Java and Python: the same expression form
-			return r.javaExprCall(c)
-		}
+	var id int64
+	var q, conf string
+	switch {
+	case c.Form == store.CallExpr && r.lang != "go": // Java and Python: the same expression form
+		id, q, conf = r.javaExprCall(c)
+	case c.Form == store.CallExpr:
 		return r.exprCall(c, path)
+	default:
+		id, q, conf = r.call(c)
 	}
-	return r.call(c)
+	if conf == "external" && r.lang == "java" {
+		q = javaDeclaring(q)
+	}
+	return id, q, conf
 }
 
 func (r resolver) call(c store.RawCall) (int64, string, string) {
@@ -594,6 +608,11 @@ func (r resolver) call(c store.RawCall) (int64, string, string) {
 				return 0, "", ""
 			}
 			return r.exact(t)
+		}
+		if r.lang == "java" {
+			// Inherited from a repository supertype, declared on one outside
+			// the repository (JpaRepository.save), or Object's.
+			return r.onType(t, c.B, c.Args)
 		}
 		return r.byMethodName(c.B)
 
@@ -656,6 +675,9 @@ func (r resolver) javaGeneric(node any, depth int) (q string, external, known bo
 		return ""
 	}
 	fromRef := func(ref string) (string, bool, bool, []string) {
+		if ref == "=" { // the receiver's type: only a call on one gives it (see "c")
+			return "", false, false, nil
+		}
 		base, args := splitGeneric(ref)
 		q, ext := r.typeRef(base)
 		return q, ext, q != "", args
@@ -688,9 +710,17 @@ func (r resolver) javaGeneric(node any, depth int) (q string, external, known bo
 			return "", false, false, nil
 		}
 		if id, mq := r.method(owner, str(2), -1); id != 0 {
+			// The result in the receiver's terms: the type arguments of the
+			// class declaring the method, as the receiver's type passes them
+			// on (Box extends Generic<Shipment>: T of Generic is Shipment).
 			res := r.in.Results[id]
-			if strings.TrimSuffix(mq, "."+str(2)) == owner {
-				res = substituteVars(res, oargs) // declared on the receiver's class: its type arguments
+			if res == "=" { // returns the builder it is called on (Lombok's @SuperBuilder)
+				return owner, false, true, oargs
+			}
+			if decl := strings.TrimSuffix(mq, "."+str(2)); decl == owner {
+				res = substituteVars(res, oargs)
+			} else if args, ok := r.superArgs(owner, oargs, decl, map[string]bool{}); ok {
+				res = substituteVars(res, args)
 			}
 			return fromRef(res)
 		}
@@ -717,6 +747,32 @@ func (r resolver) javaGeneric(node any, depth int) (q string, external, known bo
 		}
 	}
 	return "", false, false, nil
+}
+
+// superArgs returns the type arguments that type t, with its own type
+// arguments args, passes to its supertype target, directly or through other
+// supertypes: for class Page<T> extends Base<T>, Page<Order> passes Order
+// to Base. A type variable passed on without an argument becomes its bound.
+func (r resolver) superArgs(t string, args []string, target string, seen map[string]bool) ([]string, bool) {
+	if seen[t] {
+		return nil, false
+	}
+	seen[t] = true
+	for _, s := range r.supers[t] {
+		sargs := make([]string, len(s.args))
+		for i, a := range s.args {
+			sargs[i] = substituteVars(a, args)
+		}
+		if s.q == target {
+			return sargs, true
+		}
+		if !s.external {
+			if out, ok := r.superArgs(s.q, sargs, target, seen); ok {
+				return out, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // javaField returns the type reference of field name of type t, declared

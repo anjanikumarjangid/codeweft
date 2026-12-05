@@ -25,18 +25,29 @@ var javaConstRef = regexp.MustCompile(`\$\{java\.const\|([^}]*)\|([A-Za-z_][A-Za
 // expandJava replaces references to Java constants of other classes with
 // their values; one that cannot be resolved becomes "*", an unknown part.
 func (s *Store) expandJava(str string, props properties, cache map[string]string) string {
+	str, _ = s.expandJavaKnown(str, props, cache)
+	return str
+}
+
+// expandJavaKnown is expandJava, also reporting whether every constant was
+// resolved.
+func (s *Store) expandJavaKnown(str string, props properties, cache map[string]string) (string, bool) {
+	known := true
 	for pass := 0; pass < 5 && strings.Contains(str, "${java.const|"); pass++ {
 		str = javaConstRef.ReplaceAllStringFunc(str, func(m string) string {
-			if v, ok := cache[m]; ok {
-				return v
+			v, ok := cache[m]
+			if !ok {
+				sub := javaConstRef.FindStringSubmatch(m)
+				v = s.javaConst(sub[1], sub[2], props)
+				cache[m] = v
 			}
-			sub := javaConstRef.FindStringSubmatch(m)
-			v := s.javaConst(sub[1], sub[2], props)
-			cache[m] = v
+			if v == "*" {
+				known = false
+			}
 			return v
 		})
 	}
-	return str
+	return str, known && !strings.Contains(str, "${java.const|")
 }
 
 // javaConst returns the value of constant name of the class a reference

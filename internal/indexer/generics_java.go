@@ -338,3 +338,40 @@ func substituteVars(ref string, args []string) string {
 		return m[2]
 	})
 }
+
+// Library methods named after the type declaring them, as javac does, where
+// that type is the same in every version of the library: a call of stream()
+// on a List is Collection.stream, save() on a Spring Data repository is
+// CrudRepository.save.
+var (
+	javaCollections = wordSet(`List ArrayList LinkedList CopyOnWriteArrayList Collection AbstractList Set HashSet
+		LinkedHashSet TreeSet SortedSet NavigableSet EnumSet Queue Deque ArrayDeque PriorityQueue Vector Stack`)
+	javaIterables    = wordSet(`List Set Collection Queue Deque SortedSet NavigableSet`)
+	springRepository = wordSet(`Repository CrudRepository ListCrudRepository PagingAndSortingRepository
+		ListPagingAndSortingRepository JpaRepository MongoRepository ReactiveCrudRepository ReactiveMongoRepository
+		ReactiveSortingRepository R2dbcRepository CassandraRepository ElasticsearchRepository`)
+	crudOnly = wordSet(`save findById existsById count deleteById delete deleteAllById`)
+)
+
+// javaDeclaring renames an external reference (java.util.List.stream) after
+// the library type declaring the method, when that is known.
+func javaDeclaring(ref string) string {
+	i := strings.LastIndexByte(ref, '.')
+	if i < 0 {
+		return ref
+	}
+	owner, m := ref[:i], ref[i+1:]
+	pkg, name := "", owner
+	if j := strings.LastIndexByte(owner, '.'); j >= 0 {
+		pkg, name = owner[:j], owner[j+1:]
+	}
+	switch {
+	case pkg == "java.util" && javaCollections[name] && (m == "stream" || m == "parallelStream"):
+		return "java.util.Collection." + m
+	case pkg == "java.util" && javaIterables[name] && m == "forEach":
+		return "java.lang.Iterable.forEach"
+	case strings.HasPrefix(pkg, "org.springframework.data.") && springRepository[name] && crudOnly[m]:
+		return "org.springframework.data.repository.CrudRepository." + m
+	}
+	return ref
+}

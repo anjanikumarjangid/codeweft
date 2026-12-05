@@ -2,6 +2,26 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **More of Lombok**: `@SuperBuilder` (the builder chain keeps the subclass through the superclass's builder methods), `@Builder` on constructors and static methods, its `builderClassName`, `builderMethodName`, `buildMethodName`, `setterPrefix` and `toBuilder` options and `@Singular`, and the `log` field of `@Slf4j`, `@Log4j2` and the other logging annotations, so `log.info(...)` is a call into the logging library.
+- **Table links through a repository base**: a repository extending a generic base interface of the repository's own (`BaseRepository<Order>`) is linked to its entity's table; queries held in constants of other classes are read for their tables; a method whose name only tells by a later word (`criteriaSearch`) is marked as a read or a write.
+- **npm releases wait for npm**: `codeweft` is published only once every platform package downloads, and the release job ends once `codeweft` itself does, so `npx codeweft` never resolves a version whose binary is missing.
+
+### Changed
+
+- External Java calls are named after the library type declaring the method, as javac does, where that type is the same in every version of the library: `CrudRepository.save` instead of `JpaRepository.save`, `Collection.stream` instead of `List.stream`, `Iterable.forEach`.
+
+### Fixed
+
+- A Java call of a method inherited from a superclass of the repository, on a value of a declared type (`shipment.getCreatedBy()`, the getter of a base class), was matched by method name only, or missed; it is resolved through the class hierarchy, generic superclasses included. On Guava recall goes from 97.07% to 97.36% at the same precision.
+- A method of a builder class is no longer matched by name alone: builders share their field names, so the guess often named another class's builder.
+- A query parameter named `:from` (`BETWEEN :from AND :to`) was read as a `FROM` clause, linking a table called `and`.
+- `@Document("receipts")` and Spring Data JDBC's `@Table("orders")`, with the name written without `collection =` or `value =`, were ignored or named after the class.
+- A constant holding SQL with `*` (`SELECT * FROM ...`, `COUNT(*)`) was not recorded, so queries and routes naming it from other classes were not read; a concatenated query was marked inexact for the same reason.
+
 ## [0.9.0] - 2026-12-05
 
 Java and Spring: calls through interfaces, Lombok, generics and method references resolve; database tables, routes built from constants and service names link services together. Indexes built by 0.8 are rebuilt once on first use.
