@@ -11,9 +11,10 @@ import java.util.stream.*;
  * missing annotation libraries do not stop method calls from resolving) and
  * prints every resolved call as "caller callee", in codeweft's naming:
  * package, classes, then the method, or the class name again for a
- * constructor. Calls inside anonymous classes are left out, as codeweft
- * does; creating an anonymous subclass of a class calls that class's
- * constructor.
+ * constructor. Calls inside an anonymous class belong to the method
+ * creating it, as calls inside a lambda do, and so do method references
+ * (Foo::bar, Foo::new), as in codeweft; creating an anonymous subclass of
+ * a class calls that class's constructor.
  *
  * Usage: javac -d /tmp/ct CallTruth.java && java -cp /tmp/ct CallTruth SRC_DIR > truth.txt
  */
@@ -48,15 +49,19 @@ public class CallTruth {
         task.analyze();
         Trees trees = Trees.instance(task);
         Set<String> edges = new TreeSet<>();
-        Set<String> anon = new TreeSet<>();
         for (CompilationUnitTree cu : units) {
             new TreePathScanner<Void, Void>() {
+                // The method a call is in: through anonymous classes, the
+                // method of a named class creating them.
                 String caller() {
+                    TreePath method = null;
                     for (TreePath p = getCurrentPath(); p != null; p = p.getParentPath()) {
                         Tree t = p.getLeaf();
-                        if (t instanceof ClassTree c && c.getSimpleName().toString().isEmpty()) return "ANON";
-                        if (t instanceof MethodTree) {
-                            Element e = trees.getElement(p);
+                        if (t instanceof MethodTree) method = p;
+                        if (t instanceof ClassTree c) {
+                            if (c.getSimpleName().toString().isEmpty()) { method = null; continue; }
+                            if (method == null) return null;
+                            Element e = trees.getElement(method);
                             return e == null ? null : qual(e);
                         }
                     }
@@ -66,12 +71,15 @@ public class CallTruth {
                     if (!(callee instanceof ExecutableElement)) return;
                     String c = caller(), t = qual(callee);
                     if (c == null || t == null) return;
-                    if (c.equals("ANON")) { anon.add(t); return; }
                     edges.add(c + " " + t);
                 }
                 @Override public Void visitMethodInvocation(MethodInvocationTree n, Void v) {
                     record(trees.getElement(new TreePath(getCurrentPath(), n.getMethodSelect())));
                     return super.visitMethodInvocation(n, v);
+                }
+                @Override public Void visitMemberReference(MemberReferenceTree n, Void v) {
+                    record(trees.getElement(getCurrentPath()));
+                    return super.visitMemberReference(n, v);
                 }
                 @Override public Void visitNewClass(NewClassTree n, Void v) {
                     Element ctor = trees.getElement(getCurrentPath());
@@ -93,6 +101,6 @@ public class CallTruth {
             }.scan(cu, null);
         }
         edges.forEach(System.out::println);
-        System.err.println(files.size() + " files, " + edges.size() + " distinct call edges; calls inside anonymous classes skipped: " + anon.size() + " distinct callees");
+        System.err.println(files.size() + " files, " + edges.size() + " distinct call edges");
     }
 }

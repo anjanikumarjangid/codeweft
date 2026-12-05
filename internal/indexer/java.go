@@ -450,6 +450,9 @@ func (jf *javaFile) typeBody(n *sitter.Node, name, qual string, inInterface bool
 			}
 		}
 	}
+	if n.Type() == "class_declaration" || n.Type() == "record_declaration" {
+		jf.lombok(n, name, qual, members)
+	}
 }
 
 // calls records method invocations and constructor calls in a body.
@@ -527,12 +530,48 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 				}
 			}
 		case "lambda_expression", "class_body":
-			// Calls inside lambdas belong to the enclosing method; anonymous
-			// class bodies are skipped.
+			// Calls inside lambdas and anonymous classes (new Runnable()
+			// { ... }) belong to the enclosing method, which hands them on;
+			// a local class's body is its own.
 			if n.Type() == "lambda_expression" {
 				jf.lambdaParam(n, locals, fields)
+				return true
 			}
-			return n.Type() == "lambda_expression"
+			p := n.Parent()
+			return p != nil && p.Type() == "object_creation_expression"
+		case "method_reference":
+			// Type::method, this::method, field::method, Type::new: a call
+			// made when the function is applied, with arguments not known.
+			kids := namedChildren(n)
+			if len(kids) == 0 {
+				return false
+			}
+			left := kids[0]
+			rc := store.RawCall{Caller: caller, Line: line(n), Args: -1}
+			isNew := hasChild(n, "new")
+			name := ""
+			if !isNew && len(kids) > 1 {
+				name = text(kids[len(kids)-1], jf.src)
+			}
+			switch {
+			case isNew:
+				ref := jf.typeRef(left)
+				if ref == "" {
+					return false
+				}
+				rc.Form, rc.A, rc.B = store.CallTyped, ref, ref[strings.LastIndexAny(ref, ".@~?^|")+1:]
+			case name == "":
+				return false
+			case strings.HasSuffix(left.Type(), "type") || left.Type() == "scoped_type_identifier" || left.Type() == "type_identifier":
+				rc.Form, rc.A, rc.B = store.CallTyped, jf.typeRef(left), name
+			default:
+				jf.receiverCall(&rc, left, false, name, owner, locals, fields)
+			}
+			if rc.Form == "" || (rc.Form == store.CallTyped && rc.A == "") {
+				return false
+			}
+			jf.res.Calls = append(jf.res.Calls, rc)
+			return false
 		case "object_creation_expression":
 			t := field(n, "type")
 			if ref := jf.typeRef(t); ref != "" {
@@ -571,34 +610,7 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 			jf.res.Contracts = append(jf.res.Contracts, jf.kafkaCall(n, locals, fields, caller)...)
 			jf.res.Contracts = append(jf.res.Contracts, jf.messagingCall(n, locals, fields, caller)...)
 			rc := store.RawCall{Caller: caller, Line: line(n), Args: argCount(n)}
-			obj := field(n, "object")
-			switch {
-			case obj == nil && jf.statics[name] != "": // import static a.b.C.name
-				rc.Form, rc.A, rc.B = store.CallImport, jf.statics[name], name
-			case obj == nil || obj.Type() == "this":
-				rc.Form, rc.A, rc.B = store.CallQualified, owner+"."+name, name
-			case obj.Type() == "super":
-				rc.Form, rc.A, rc.B = store.CallSuper, owner, name
-			case obj.Type() == "identifier" && hasChild(n, "super"):
-				// Interface.super.m(): the interface's default method.
-				rc.Form, rc.A, rc.B = store.CallTyped, jf.nameRef(text(obj, jf.src)), name
-			case obj.Type() == "identifier":
-				x := text(obj, jf.src)
-				switch {
-				case locals[x] != "":
-					rc.Form, rc.A, rc.B = store.CallTyped, locals[x], name
-				case fields[x] != "":
-					rc.Form, rc.A, rc.B, rc.C = store.CallField, owner, x, name
-				case isCapitalized(x): // static call: Type.method()
-					rc.Form, rc.A, rc.B = store.CallTyped, jf.nameRef(x), name
-				default: // a field inherited from a supertype
-					jf.exprCall(&rc, obj, owner, locals, fields, name)
-				}
-			case obj.Type() == "field_access" && field(obj, "object") != nil && field(obj, "object").Type() == "this":
-				rc.Form, rc.A, rc.B, rc.C = store.CallField, owner, text(field(obj, "field"), jf.src), name
-			default:
-				jf.exprCall(&rc, obj, owner, locals, fields, name)
-			}
+			jf.receiverCall(&rc, field(n, "object"), hasChild(n, "super"), name, owner, locals, fields)
 			if rc.Form == store.CallTyped && rc.A == "" {
 				return true
 			}
@@ -606,6 +618,40 @@ func (jf *javaFile) calls(decl, body *sitter.Node, caller, owner string, fields 
 		}
 		return true
 	})
+}
+
+// receiverCall makes rc a call of method name on obj (nil: no receiver),
+// by what the receiver is: a static import, this or super, a local, a
+// field, a type (a static call), or an expression the resolver types.
+// interfaceSuper is set for Interface.super.name(...).
+func (jf *javaFile) receiverCall(rc *store.RawCall, obj *sitter.Node, interfaceSuper bool, name, owner string, locals, fields map[string]string) {
+	switch {
+	case obj == nil && jf.statics[name] != "": // import static a.b.C.name
+		rc.Form, rc.A, rc.B = store.CallImport, jf.statics[name], name
+	case obj == nil || obj.Type() == "this":
+		rc.Form, rc.A, rc.B = store.CallQualified, owner+"."+name, name
+	case obj.Type() == "super":
+		rc.Form, rc.A, rc.B = store.CallSuper, owner, name
+	case obj.Type() == "identifier" && interfaceSuper:
+		// Interface.super.m(): the interface's default method.
+		rc.Form, rc.A, rc.B = store.CallTyped, jf.nameRef(text(obj, jf.src)), name
+	case obj.Type() == "identifier":
+		x := text(obj, jf.src)
+		switch {
+		case locals[x] != "":
+			rc.Form, rc.A, rc.B = store.CallTyped, locals[x], name
+		case fields[x] != "":
+			rc.Form, rc.A, rc.B, rc.C = store.CallField, owner, x, name
+		case isCapitalized(x): // static call: Type.method()
+			rc.Form, rc.A, rc.B = store.CallTyped, jf.nameRef(x), name
+		default: // a field inherited from a supertype
+			jf.exprCall(rc, obj, owner, locals, fields, name)
+		}
+	case obj.Type() == "field_access" && field(obj, "object") != nil && field(obj, "object").Type() == "this":
+		rc.Form, rc.A, rc.B, rc.C = store.CallField, owner, text(field(obj, "field"), jf.src), name
+	default:
+		jf.exprCall(rc, obj, owner, locals, fields, name)
+	}
 }
 
 // hasChild reports whether n has a direct child of type typ, named or not.
