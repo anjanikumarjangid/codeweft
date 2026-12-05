@@ -34,6 +34,9 @@ fulfillment.StartShipping -> go.temporal.io/sdk/client.Client.ExecuteWorkflow [e
 fulfillment.ShipOrder -> go.temporal.io/sdk/workflow.WithActivityOptions [external] line 14
 fulfillment.ShipOrder -> go.temporal.io/sdk/workflow.ExecuteActivity [external] line 15
 fulfillment.ReturnOrder -> go.temporal.io/sdk/workflow.ExecuteActivity [external] line 23
+com.shop.catalog.ItemController.get -> com.shop.catalog.ItemController.Item [exact] line 18
+com.shop.stock.CatalogClient.item -> org.springframework.web.client.RestTemplate.getForObject [external] line 13
+com.shop.stock.CatalogClient.anywhere -> org.springframework.web.client.RestTemplate.getForObject [external] line 18
 com.shop.billing.Billing.charge -> com.shop.billing.Billing.validate [exact] line 10
 com.shop.billing.Billing.charge -> com.shop.billing.Billing.charge [exact] line 15
 com.shop.billing.Billing.charge -> java.util.Objects.requireNonNull [external] line 9

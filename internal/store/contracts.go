@@ -71,6 +71,9 @@ type Contract struct {
 type ContractRow struct {
 	Contract
 	File string `json:"file"`
+	// Service, for a route, is the name the service serving it gives
+	// itself (spring.application.name), when its configuration says.
+	Service string `json:"service,omitempty"`
 }
 
 // AddContract records a contract found in a file.
@@ -141,10 +144,48 @@ func (s *Store) resolveContracts(in []ContractRow) ([]ContractRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	consts := map[string]string{}
+	unknown := map[int]bool{} // named by a constant that could not be resolved
+	for i := range in {
+		c := &in[i]
+		java := strings.HasSuffix(c.File, ".java")
+		if c.Kind == ContractHTTP && c.Role == RoleProvides && java {
+			// Constants resolved and the context path in front: the
+			// route as clients reach it.
+			if d := s.javaRoute(c.Detail, c.File, props, consts); d != c.Detail {
+				c.Detail, c.Name = d, NormalizePath(d)
+			}
+			c.Service = serviceName(props, path.Dir(c.File))
+			continue
+		}
+		if !strings.Contains(c.Name+c.Detail, "${java.const|") {
+			continue
+		}
+		c.Detail = s.expandJava(c.Detail, props, consts)
+		known := c.Detail
+		if c.Kind == ContractHTTP {
+			c.Name = NormalizePath(c.Detail)
+		} else {
+			c.Name = s.expandJava(c.Name, props, consts)
+			unknown[i], known = c.Name == "*", c.Name
+		}
+		// Written in full once its constants are known.
+		c.Exact = !strings.Contains(known, "*") && !strings.Contains(known, "${")
+	}
 	if props != nil {
 		for i := range in {
 			props.resolve(&in[i])
 		}
+	}
+	// A name left entirely unknown links nothing.
+	if len(unknown) > 0 {
+		known := in[:0]
+		for i, c := range in {
+			if !unknown[i] {
+				known = append(known, c)
+			}
+		}
+		in = known
 	}
 	if in, err = s.resolveTables(in); err != nil {
 		return nil, err

@@ -116,3 +116,50 @@ func TestAMQPKeyMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://catalog/api/v1/items/*":        "catalog",
+		"https://catalog-service:8443/x":       "catalog-service",
+		"http://orders.shop.svc.cluster.local": "orders",
+		"http://user:pw@billing:80/charge":     "billing",
+		"/api/v1/items":                        "",
+		"http://localhost:8080/x":              "",
+		"http://10.0.0.7/x":                    "",
+		"${catalog.url}/items":                 "",
+		"http://*/items":                       "",
+	} {
+		if got := ServiceHost(in); got != want {
+			t.Errorf("ServiceHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestServiceAwareMatch: in a workspace, a call naming a service links to
+// the routes of the repository of that name (or of a service calling
+// itself so), and to every route on the path when none has the name.
+func TestServiceAwareMatch(t *testing.T) {
+	route := func(repo, service string) End {
+		return End{Repo: repo, ContractRow: store.ContractRow{Service: service, Contract: store.Contract{
+			Kind: store.ContractHTTP, Role: store.RoleProvides, Name: "/items/*", Method: "GET", Symbol: repo + ".get"}}}
+	}
+	call := func(url string) End {
+		return End{Repo: "web", ContractRow: store.ContractRow{Contract: store.Contract{
+			Kind: store.ContractHTTP, Role: store.RoleUses, Name: "/items/*", Method: "GET", Symbol: "web.call", Detail: url}}}
+	}
+	for url, want := range map[string]string{
+		"http://catalog-service:8080/items/*": "catalog.get",           // by repository, suffix ignored
+		"http://pricing/items/*":              "stock.get",             // by spring.application.name
+		"/items/*":                            "catalog.get stock.get", // no service named
+		"http://billing/items/*":              "catalog.get stock.get", // named, but no such service indexed
+	} {
+		res := Match([]End{route("catalog", ""), route("stock", "pricing"), call(url)})
+		var got []string
+		for _, l := range res.Links {
+			got = append(got, l.To.Symbol)
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("%s: linked to %q, want %q", url, g, want)
+		}
+	}
+}

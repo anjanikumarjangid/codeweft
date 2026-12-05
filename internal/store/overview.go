@@ -32,16 +32,11 @@ func (s *Store) ListEndpoints(f EndpointFilter) ([]EndpointInfo, error) {
 		          WHERE h.qualified = e.handler ORDER BY h.id LIMIT 1), '')
 		FROM endpoints e JOIN files fl ON fl.id = e.file_id WHERE 1 = 1`
 	var args []any
-	if f.Path != "" {
-		q += ` AND e.path LIKE ? ESCAPE '\'`
-		args = append(args, "%"+escapeLike(f.Path)+"%")
-	}
 	if f.Method != "" {
 		q += ` AND e.method = ?`
 		args = append(args, strings.ToUpper(f.Method))
 	}
-	q += ` ORDER BY e.path, e.method LIMIT ?`
-	args = append(args, f.Limit)
+	q += ` ORDER BY e.path, e.method`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -57,6 +52,33 @@ func (s *Store) ListEndpoints(f EndpointFilter) ([]EndpointInfo, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// Java routes as clients reach them: constants of other classes
+	// resolved, the service's context path in front. The path filter
+	// applies to that.
+	props, err := s.loadProperties()
+	if err != nil {
+		return nil, err
+	}
+	consts := map[string]string{}
+	kept := out[:0]
+	for _, e := range out {
+		if strings.HasSuffix(e.File, ".java") {
+			e.Path = s.javaRoute(e.Path, e.File, props, consts)
+		}
+		if f.Path == "" || strings.Contains(e.Path, f.Path) {
+			kept = append(kept, e)
+		}
+	}
+	out = kept
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Method < out[j].Method
+	})
+	if len(out) > f.Limit {
+		out = out[:f.Limit]
 	}
 	for i := range out {
 		if out[i].HandlerLocation == "" {

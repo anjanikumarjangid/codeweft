@@ -66,7 +66,23 @@ func Match(all []End) Result {
 	used := make([]bool, len(provides))
 	for _, u := range uses {
 		best, matched := -1, []int(nil)
+		// A call naming the service it calls (http://catalog/..., a Feign
+		// client's name) only reaches the routes of a service of that
+		// name, when one is indexed: services often share paths.
+		host := ServiceHost(u.Detail)
+		named := false
+		if u.Kind == store.ContractHTTP && host != "" {
+			for _, p := range provides {
+				if p.Kind == store.ContractHTTP && servesHost(p, host) {
+					named = true
+					break
+				}
+			}
+		}
 		for i, p := range provides {
+			if named && !servesHost(p, host) {
+				continue
+			}
 			if p.Kind != u.Kind {
 				continue
 			}
@@ -139,6 +155,51 @@ func Match(all []End) Result {
 		return a.From.Repo+a.From.Symbol < b.From.Repo+b.From.Symbol
 	})
 	return res
+}
+
+// ServiceHost returns the service a URL names: the first label of its
+// host, lower-cased (http://catalog-service:8080/x -> catalog-service), or
+// "" when it names none (a path only, localhost, an IP address, a
+// placeholder or a part not known).
+func ServiceHost(url string) string {
+	i := strings.Index(url, "://")
+	if i < 0 {
+		return ""
+	}
+	host := url[i+3:]
+	if j := strings.IndexAny(host, "/?#"); j >= 0 {
+		host = host[:j]
+	}
+	if j := strings.LastIndexByte(host, '@'); j >= 0 {
+		host = host[j+1:]
+	}
+	if j := strings.IndexByte(host, ':'); j >= 0 {
+		host = host[:j]
+	}
+	host = strings.ToLower(host)
+	if host == "" || host == "localhost" || strings.ContainsAny(host, "*${}") {
+		return ""
+	}
+	label, _, _ := strings.Cut(host, ".")
+	if label == "" || strings.Trim(label, "0123456789") == "" { // an IP address
+		return ""
+	}
+	return label
+}
+
+// servesHost reports whether a provider belongs to the service a host
+// names: by the service's own name, or its repository's, ignoring a
+// -service or -svc suffix on either side.
+func servesHost(p End, host string) bool {
+	base := func(s string) string {
+		s = strings.ToLower(s)
+		for _, suf := range []string{"-service", "-svc", "_service"} {
+			s = strings.TrimSuffix(s, suf)
+		}
+		return s
+	}
+	h := base(host)
+	return (p.Service != "" && base(p.Service) == h) || (p.Repo != "" && base(p.Repo) == h)
 }
 
 // names reports whether a symbol is the target or a member of it: the
