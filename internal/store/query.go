@@ -167,7 +167,7 @@ func SameName(syms []Symbol) bool {
 
 // All returns every symbol ordered by file and line. Used by tests and export.
 func (s *Store) All() ([]Symbol, error) {
-	rows, err := s.db.Query(selectSymbol + ` ORDER BY f.path, s.start_line, s.qualified`)
+	rows, err := s.db.Query(selectSymbol + ` ORDER BY f.path, s.start_line, s.qualified, s.id`)
 	if err != nil {
 		return nil, err
 	}
