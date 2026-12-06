@@ -10,7 +10,7 @@ When an agent like Claude Code needs to know *where rate limiting is implemented
 - **Local:** one binary and one SQLite file. No cloud service, no API keys, no embeddings.
 - **Agent-native:** exposed as MCP tools, so any MCP client can use it.
 
-> Status: v0.6. Supports **Go, Java, Python, TypeScript and JavaScript**, and Protocol Buffers service definitions; see the [roadmap](#roadmap).
+> Status: **actively maintained**, current release v0.9.1 (see the [changelog](CHANGELOG.md)). Supports **Go, Java, Python, TypeScript and JavaScript**, and Protocol Buffers service definitions; see the [roadmap](#roadmap). Issues and pull requests are welcome.
 
 ## MCP tools
 
@@ -453,6 +453,7 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed:
 - [x] **v0.6:** `get_architecture_overview`, `list_apis`, watch mode
 - [x] **v0.7:** workspaces of several repositories; `get_service_links` for HTTP routes, gRPC methods, Kafka, RabbitMQ, SQS and Pub/Sub, and Temporal workflows and activities, with values from configuration files; `.proto` files; TypeScript and JavaScript; `codeweft server` (self-hosted, kept current by GitHub webhooks) with a container image, Helm chart, npm and Homebrew packages; capped answers and incremental call graph updates
 - [x] **v0.8:** PostgreSQL backend for the server, with several replicas; sign-in with GitHub (MCP authorization), each person seeing the repositories their account can read
+- [x] **v0.9:** Java and Spring in depth: calls through interfaces to their implementations, database tables linked to the code reading and writing them, routes built from constants and context paths, Lombok's generated members, builders and loggers, method references, generics; npm releases that wait until every package downloads
 - [ ] Later: Kotlin, C# and Rust; gRPC and Temporal in TypeScript; bindings declared in infrastructure code (Terraform); optional semantic search with local embeddings
 
 ## License
