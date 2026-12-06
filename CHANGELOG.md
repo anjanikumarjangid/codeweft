@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **Native arm64 builds**: the Linux arm64 release binary and the arm64 container image are built on GitHub's arm64 runners instead of with a cross compiler, and tested there: the binary is smoke-tested like the amd64 one, the image runs on pull requests, and CI runs the test suite on arm64.
+
 ## [0.9.1] - 2026-12-06
 
 Java accuracy on large Spring services: inherited methods, more of Lombok and table links through repository bases. Indexes built by 0.9.0 are rebuilt once on first use.
