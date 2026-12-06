@@ -2,8 +2,8 @@ apiVersion: v2
 name: codeweft
 description: MCP server giving AI coding agents structured context about your code and services, self-hosted for your team
 type: application
-version: 0.9.2
-appVersion: "0.9.2"
+version: 0.9.3
+appVersion: "0.9.3"
 license: Apache-2.0
 home: https://github.com/anjanikumarjangid/codeweft
 sources:
