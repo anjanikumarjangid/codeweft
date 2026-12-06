@@ -150,10 +150,19 @@ func TestServeBuildsIndexOnFirstStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	ready := startIndexing(ctx, st, cfg, false, func(string) {})
+	// The first build waits at its first log line until the status is
+	// checked: a repository this small could otherwise be indexed already.
+	gate := make(chan struct{})
+	logf := func(line string) {
+		if strings.HasPrefix(line, "indexing ") {
+			<-gate
+		}
+	}
+	ready := startIndexing(ctx, st, cfg, false, logf)
 	if err := ready(); err == nil || !strings.Contains(err.Error(), "building the index") {
 		t.Errorf("right after start: ready() = %v; want a 'building the index' error", err)
 	}
+	close(gate)
 	waitFor(t, "the first index", func() bool { return ready() == nil })
 	if !indexed(t, cfg.db, "sub/deep.B") {
 		t.Error("first build did not index the repository")
