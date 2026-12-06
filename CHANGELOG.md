@@ -2,6 +2,13 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **Watch could stop catching up**: a re-index that failed, for example because another process was writing to the index at that moment, was not tried again until another file changed, so `codeweft serve` and `codeweft watch` could keep serving an index missing recent edits. It is now tried again on the next check.
+- **Opening an index wrote to it**: every open, even only to read, took SQLite's write lock to record the schema version, so `codeweft query` or a second server opening the index during a re-index could make one of them fail with `database is locked`. An index already at the current version is opened without writing.
+
 ## [0.9.2] - 2026-12-06
 
 Linux arm64 built and tested on native arm64 runners.

@@ -444,11 +444,15 @@ func (s *Store) migrate() error {
 	}
 	if exists {
 		v, err := s.Meta("schema_version")
-		if err != nil || v != SchemaVersion {
-			for _, t := range allTables {
-				if err := s.db.dropTable(t); err != nil {
-					return err
-				}
+		if err == nil && v == SchemaVersion {
+			// Current: nothing to write. Opening an index to read it must
+			// not take the write lock, which a re-index in another process
+			// may hold or be about to take.
+			return nil
+		}
+		for _, t := range allTables { // another version: rebuilt from scratch
+			if err := s.db.dropTable(t); err != nil {
+				return err
 			}
 		}
 	}
