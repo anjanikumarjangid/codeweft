@@ -25,6 +25,22 @@ jobs:
           node --check npm/codeweft/bin/codeweft.js
           cd npm/codeweft && npm pack --dry-run --json | grep -q '"path": "bin/codeweft.js"'
 
+  test-arm64:
+    # The suite on a native arm64 runner: the Linux arm64 release binary is
+    # built and smoke-tested the same way.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test
+      - run: make build
+      - name: Smoke test (index and query this repo)
+        run: |
+          ./bin/codeweft index .
+          ./bin/codeweft query search code | grep -q "internal/"
+
   postgres:
     # The whole suite again, with every index in PostgreSQL.
     runs-on: ubuntu-latest

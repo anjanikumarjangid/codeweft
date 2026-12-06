@@ -21,8 +21,10 @@ jobs:
           # target (the YAML grammar has a C++ scanner, and Go then links
           # with the C++ compiler). Linux and Windows are linked statically,
           # so the binary runs on any distribution and needs no MinGW DLLs.
+          # Linux arm64 builds on a native arm64 runner, so it needs no
+          # cross compiler and its binary is smoke-tested like the others.
           - { runner: ubuntu-latest, goos: linux, goarch: amd64, cc: gcc, cxx: g++, static: true, smoke: true }
-          - { runner: ubuntu-latest, goos: linux, goarch: arm64, cc: aarch64-linux-gnu-gcc, cxx: aarch64-linux-gnu-g++, apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu, static: true }
+          - { runner: ubuntu-24.04-arm, goos: linux, goarch: arm64, cc: gcc, cxx: g++, static: true, smoke: true }
           - { runner: ubuntu-latest, goos: windows, goarch: amd64, cc: x86_64-w64-mingw32-gcc, cxx: x86_64-w64-mingw32-g++, apt: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64, ext: .exe, static: true }
           - { runner: macos-latest, goos: darwin, goarch: arm64, cc: clang, cxx: clang++, smoke: true }
           - { runner: macos-latest, goos: darwin, goarch: amd64, cc: clang -arch x86_64, cxx: clang++ -arch x86_64 }
