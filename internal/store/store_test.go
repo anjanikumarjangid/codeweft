@@ -1,8 +1,13 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplitWords(t *testing.T) {
@@ -53,5 +58,42 @@ func TestRebindPlaceholders(t *testing.T) {
 		if got := sqliteDialect.rebind(in); got != in {
 			t.Errorf("sqlite rebind changed %q to %q", in, got)
 		}
+	}
+}
+
+// TestOpenDoesNotWrite checks that opening a current index takes no write
+// lock: a reader (codeweft query, a test polling the index) must open it
+// while a re-index in another connection holds the lock.
+func TestOpenDoesNotWrite(t *testing.T) {
+	if os.Getenv("CODEWEFT_TEST_POSTGRES") != "" {
+		t.Skip("SQLite's write lock")
+	}
+	db := filepath.Join(t.TempDir(), "index.db")
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	raw, err := sql.Open("sqlite3", db+"?_busy_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	lock, err := raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := lock.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	st, err = Open(db)
+	if err != nil {
+		t.Fatalf("open while another connection writes: %v", err)
+	}
+	st.Close()
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("open waited %s for the write lock", d)
 	}
 }

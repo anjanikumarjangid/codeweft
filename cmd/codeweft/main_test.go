@@ -193,7 +193,7 @@ func TestServeCatchesUpAndWatches(t *testing.T) {
 	defer st.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ready := startIndexing(ctx, st, cfg, true, func(string) {})
+	ready := startIndexing(ctx, st, cfg, true, func(s string) { t.Log("serve: " + s) })
 	if err := ready(); err != nil {
 		t.Errorf("existing index: ready() = %v; want it served right away", err)
 	}

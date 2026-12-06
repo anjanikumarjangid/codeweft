@@ -48,7 +48,9 @@ func fingerprint(root string, opts Options) (uint64, error) {
 //
 // The baseline fingerprint is taken before the catch-up run, so a file
 // saved while that run is in progress still differs from the baseline and
-// is picked up on the next tick rather than missed.
+// is picked up on the next tick rather than missed. A re-index that fails
+// (the database busy with another writer, say) is tried again on the next
+// tick, whether or not anything changed since.
 func Watch(ctx context.Context, root string, st *store.Store, opts Options, interval time.Duration, report func(Result, error)) error {
 	if interval <= 0 {
 		interval = 2 * time.Second
@@ -61,6 +63,7 @@ func Watch(ctx context.Context, root string, st *store.Store, opts Options, inte
 	if report != nil && (err != nil || res.Files > 0 || res.Removed > 0) {
 		report(res, err)
 	}
+	retry := err != nil
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -70,11 +73,12 @@ func Watch(ctx context.Context, root string, st *store.Store, opts Options, inte
 		case <-t.C:
 		}
 		fp, err := fingerprint(root, opts)
-		if err != nil || fp == last {
+		if err != nil || (fp == last && !retry) {
 			continue
 		}
 		last = fp
 		res, err := Reindex(root, st, opts)
+		retry = err != nil
 		if report != nil {
 			report(res, err)
 		}

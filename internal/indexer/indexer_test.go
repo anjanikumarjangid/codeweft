@@ -632,6 +632,80 @@ func TestWatchCatchesUpOnStart(t *testing.T) {
 	}
 }
 
+// TestWatchRetriesFailedReindex checks that a re-index that fails is tried
+// again on the next tick even though nothing changed since: here the
+// catch-up run fails because another connection holds SQLite's write lock,
+// and the file edited before Watch started must be indexed once it is
+// released.
+func TestWatchRetriesFailedReindex(t *testing.T) {
+	if os.Getenv("CODEWEFT_TEST_POSTGRES") != "" {
+		t.Skip("SQLite's write lock")
+	}
+	repo := copyTree(t, "../../testdata/sample")
+	db := filepath.Join(t.TempDir(), "index.db")
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := indexer.Index(repo, st, indexer.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	src := "package payments\n\n// Audit records a charge.\nfunc Audit(id string) {}\n"
+	if err := os.WriteFile(filepath.Join(repo, "payments", "audit.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Another writer holds the database.
+	raw, err := sql.Open("sqlite3", db+"?_busy_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lock, err := raw.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := lock.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	failed, done := make(chan error, 1), make(chan indexer.Result, 1)
+	go indexer.Watch(ctx, repo, st, indexer.Options{}, 20*time.Millisecond, func(r indexer.Result, err error) {
+		if err != nil {
+			select {
+			case failed <- err:
+			default:
+			}
+			return
+		}
+		select {
+		case done <- r:
+		default:
+		}
+	})
+	select {
+	case <-failed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the catch-up re-index did not fail while the database was locked")
+	}
+	if _, err := lock.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.Files != 1 {
+			t.Errorf("retry re-indexed %d files, want 1", r.Files)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("watch did not retry the failed re-index")
+	}
+	if syms, _ := st.Lookup("payments.Audit"); len(syms) != 1 {
+		t.Error("file edited before watch started is not indexed after the retry")
+	}
+}
+
 func TestEndpointsAndOverview(t *testing.T) {
 	st := indexSample(t)
 	eps, err := st.ListEndpoints(store.EndpointFilter{})
