@@ -10,7 +10,7 @@ When an agent like Claude Code needs to know *where rate limiting is implemented
 - **Local:** one binary and one SQLite file. No cloud service, no API keys, no embeddings.
 - **Agent-native:** exposed as MCP tools, so any MCP client can use it.
 
-> Status: **actively maintained**, current release v0.9.1 (see the [changelog](CHANGELOG.md)). Supports **Go, Java, Python, TypeScript and JavaScript**, and Protocol Buffers service definitions; see the [roadmap](#roadmap). Issues and pull requests are welcome.
+> Status: **actively maintained**, current release v0.9.2 (see the [changelog](CHANGELOG.md)). Supports **Go, Java, Python, TypeScript and JavaScript**, and Protocol Buffers service definitions; see the [roadmap](#roadmap). Issues and pull requests are welcome.
 
 ## MCP tools
 
