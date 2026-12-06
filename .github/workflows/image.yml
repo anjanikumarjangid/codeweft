@@ -118,5 +118,8 @@ jobs:
         run: |
           tag="$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
           docker buildx imagetools inspect "$tag"
-          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | grep -q '"architecture":"arm64"'
-          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | grep -q '"architecture":"amd64"'
+          # The index itself, as the registry serves it: one manifest per
+          # platform (and the build attestations, of platform unknown).
+          archs="$(docker buildx imagetools inspect "$tag" --raw | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')"
+          echo "platforms: ${archs}"
+          [ "${archs}" = "amd64,arm64" ]
